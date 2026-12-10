@@ -106,7 +106,7 @@ canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated;image-re
 <div id="hurt"></div>
 <div id="tip"></div>
 <div id="hp"><div id="hpf"></div><span id="hpt"></span></div>
-<div id="help">WASD / ARROWS TO WALK · I INVENTORY · 1-5 HOTBAR · R RELOAD · LEFT CLICK ATTACK · F BANDAGE · E CONTROL PANEL · ALT CROUCH · CTRL WALK</div>
+<div id="help">WASD / ARROWS TO WALK · I INVENTORY · 1-5 HOTBAR · R RELOAD · LEFT CLICK ATTACK · F BANDAGE · F BANDAGE / DAM PANEL · O PING · P SPELLS · J XP TO MANA · ALT CROUCH · CTRL WALK</div>
 <script type="module">
 const FB_VER = '10.14.1';
 const FB_ROOT = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
@@ -157,6 +157,7 @@ async function backend(){
       patch: (p, v) => rt.update(rt.ref(rdb, p), v),
       del: p => rt.remove(rt.ref(rdb, p)),
       watch: (p, cb) => rt.onValue(rt.ref(rdb, p), snap => cb(snap.val())),
+      tx: (p, fn) => rt.runTransaction(rt.ref(rdb, p), fn).then(r => ({ committed: r.committed, value: r.snapshot.val() })),
     };
     console.info('Realtime Database: SDK');
   } catch (err) {
@@ -167,6 +168,7 @@ async function backend(){
       patch: (p, v) => rest('PATCH', p, v),
       del: p => rest('DELETE', p),
       watch: (p, cb) => { const t = setInterval(() => rest('GET', p).then(cb, () => {}), 200); return () => clearInterval(t); },
+      tx: async (p, fn) => { const cur = await rest('GET', p), nv = fn(cur); if (nv === undefined) return { committed: false, value: cur }; await rest('PUT', p, nv); return { committed: true, value: nv }; },
     };
   }
   return B;
@@ -252,22 +254,20 @@ NET.heal = async (to, amt) => {
 };
 NET.setWorld = async obj => { if (NET.room) await (await backend()).patch('rooms/' + NET.room + '/world', obj); };
 NET.setFoes = async obj => (await backend()).put('rooms/' + NET.room + '/foes', obj);
+NET.addLoot = async (nid, info) => (await backend()).put('rooms/' + NET.room + '/loot/' + nid, { d: info.d, x: info.x, y: info.y, mag: 0, owner: null });
 NET.setLoot = async obj => (await backend()).put('rooms/' + NET.room + '/loot', obj);
 NET.dropLoot = async it => {
   const id = 'D' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   await (await backend()).put('rooms/' + NET.room + '/loot/' + id, { d: it.def.id, x: Math.round(it.x), y: Math.round(it.y), mag: it.mag || 0, owner: null });
 };
 NET.claim = async (nid, info = {}) => {
-  const b = await backend(), uid = NET.user.uid, base = 'rooms/' + NET.room;
-  if (!(await b.get(base + '/loot/' + nid))) await b.put(base + '/loot/' + nid, { d: info.d || 'ammo', x: info.x || 0, y: info.y || 0, mag: info.mag || 0, owner: null });
-  await b.put(base + '/claims/' + nid, uid);
-  for (let i = 0; i < 30; i++){
-    await new Promise(r => setTimeout(r, 100));
-    const it = await b.get(base + '/loot/' + nid);
-    if (!it) return false;
-    if (it.owner) return it.owner === uid;
-  }
-  return false;
+  const b = await backend(), uid = NET.user.uid;
+  const r = await b.tx('rooms/' + NET.room + '/loot/' + nid, cur => {
+    if (cur === null || cur === undefined) return { d: info.d || 'ammo', x: info.x || 0, y: info.y || 0, mag: info.mag || 0, owner: uid };
+    if (!cur.owner) return { ...cur, owner: uid };
+    return undefined;                                     // already taken: nothing changes
+  });
+  return !!(r && r.committed && r.value && r.value.owner === uid);
 };
 NET.hit = async (id, dmg, kb, nx, ny, flags = {}) => {
   if (!NET.room) return;
@@ -617,12 +617,12 @@ const MV = new Uint8Array(WW * WH);              // walkability: every solid, wa
 for (const s of SOL) for (let y = Math.max(0, Math.floor(s.y)); y < Math.min(WH, Math.ceil(s.y + s.h)); y++)
   for (let x = Math.max(0, Math.floor(s.x)); x < Math.min(WW, Math.ceil(s.x + s.w)); x++) MV[y * WW + x] = 1;
 const RIVER = [210, 242], BRIDGE = [1000, 1040], BRIDGE2 = [120, 160], DAMX = [560, 600];
-const CTRL_PANEL = { x: 584, y: 207 };                  // the dam's control panel, on the north bank
+const CTRL_PANEL = { x: 584, y: 196 };                  // the dam's control panel, on the north bank
 const STORE = { x: 780, y: 560, w: 180, h: 140, spawned: false, cx: 870, cy: 630 };
 const DAM = { open: false, flooded: false, t: 0 };
 const SMOKE = [];
 const CS = 160, CHUNKS = new Map(), TAKEN = new Set();
-const LOOT_KINDS = ['bat', 'glock', 'ammo', 'bandage', 'pan', 'boomerang', 'ring', 'spear', 'medkit', 'shotgun', 'shells', 'flare', 'horn', 'grenade', 'molly', 'katana', 'bow', 'arrow_basic', 'arrow_blue', 'arrow_poison', 'tool_alert', 'tool_pierce', 'tool_trap', 'tool_shatter', 'tool_mist', 'tool_smoke', 'tool_burn', 'tool_split'];
+const LOOT_KINDS = ['bat', 'glock', 'ammo', 'bandage', 'pan', 'boomerang', 'ring', 'spear', 'medkit', 'shotgun', 'shells', 'flare', 'horn', 'grenade', 'molly', 'katana', 'bow', 'arrow_basic', 'arrow_blue', 'arrow_poison', 'tool_alert', 'tool_pierce', 'tool_trap', 'tool_shatter', 'tool_mist', 'tool_smoke', 'tool_burn', 'tool_split', 'spellbook'];
 const chunkKey = (ix, iy) => ix + ',' + iy;
 function hsh(a, b, c){                                 // deterministic 0..1 from coordinates, so every player builds the same world
   let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2147483647)) | 0;
@@ -761,7 +761,8 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const moveMul = () => (KAT.on ? 0 : ATK.holding && !katanaFull() ? .2 : 1) * (PL.healT > 0 ? .5 : 1) * (inSmoke() ? .75 : 1);   // slowed while charging, normal again once a katana is fully charged; the lunge sets your movement        // slowed 80% while charging or holding
 
 addEventListener('mousedown', e => {
-  if (bowMenuOpen || GUI_OPEN || PAUSE_ON || CHAT_OPEN) return;
+  if (bowMenuOpen || GUI_OPEN || PAUSE_ON || CHAT_OPEN || BOOK_OPEN) return;
+  if (SP.arm && SP.arm.stage === 'target'){ spCastAt(Math.round(cam.x) + ATK.mx, Math.round(cam.y) + ATK.my); return; }
   if (!started || PL.dead || e.button !== 0) return;
   if (INV.open){ invClick(e); return; }
   const t = activeType();
@@ -923,6 +924,7 @@ const DEF = {
   tool_mist: { id: 'tool_mist', name: 'Mist', shape: [[0,0]], color: '#c8a0a0', short: 'MIS', type: 'ammo', amount: 6, ammo: 'tool_mist' },
   tool_smoke: { id: 'tool_smoke', name: 'Smoke', shape: [[0,0]], color: '#c8a0a0', short: 'SMO', type: 'ammo', amount: 10, ammo: 'tool_smoke' },
   tool_burn: { id: 'tool_burn', name: 'Burn', shape: [[0,0]], color: '#c8a0a0', short: 'BUR', type: 'ammo', amount: 4, ammo: 'tool_burn' },
+  spellbook: { id: 'spellbook', name: 'Spell Book', shape: [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2],[0,3],[1,3],[2,3]], color: '#4a1a6a', short: 'BOOK', type: 'book' },
   tool_split: { id: 'tool_split', name: 'Split', shape: [[0,0]], color: '#c8a0a0', short: 'SPL', type: 'ammo', amount: 10, ammo: 'tool_split' },
 };
 const INV = { open: false, cx: 0, cy: 0, g: [], hb: [], act: 0 };
@@ -987,6 +989,7 @@ function invClick(e){
   renderInv();
 }
 function pickupNearest(){
+  if (goldNear()) return;
   if (crateOpenNear()) return;
   let best = -1, bd = 14;
   LOOT.forEach((it, i) => { const d = Math.hypot(it.x - P.x, it.y - (P.y - 2)); if (d < bd){ bd = d; best = i; } });
@@ -998,12 +1001,13 @@ function pickupNearest(){
     carry = it; openInv(false); return;
   }
   const net = window.NET, it = LOOT[best];
-  if (net.claiming) return;
-  net.claiming = true;
+  if (!net.pending) net.pending = new Set();
+  if (net.pending.has(it.nid)) return;                   // this pickup is already going through
+  net.pending.add(it.nid);
+  msg('PICKING UP...');
   net.claim(it.nid, { d: it.def.id, x: it.x, y: it.y, mag: it.mag || 0 }).then(ok => {
-    net.claiming = false;
     if (ok){ carry = it; openInv(false); } else msg('SOMEONE GOT THERE FIRST');
-  }).catch(err => { net.claiming = false; msg(String(err.message || err)); });
+  }).catch(err => msg(String(err.message || err))).finally(() => net.pending.delete(it.nid));
 }
 const ICON_CACHE = new Map();
 function itemIcon(def, px){                             // the item's pixel sprite, drawn as an icon
@@ -1136,9 +1140,8 @@ addEventListener('keydown', e => {
   if (k === 'enter') pickupNearest();
   else if (k === 'r' && e.shiftKey && activeItem() && activeItem().def.type === 'bow') toggleBowMenu();
   else if (k === 'r') reload();
-  else if (k === 'f') useHeal();
-  else if (k === 'p') doPing();
-  else if (k === 'e') activateDam();
+  else if (k === 'f'){ if (!tryDamPanel()) useHeal(); }
+  else if (k === 'o') doPing();
   else if ('12345'.includes(k)){ INV.act = +k - 1; renderHB(); }
 });
 renderHB();
@@ -1172,6 +1175,7 @@ const LOOT_SPR = {
   bandage: [[-3,-3,6,6,'#f2e6d0'],[-1,-4,2,8,'#c03030'],[-4,-1,8,2,'#c03030']],
   ammo: [[-4,-2,8,5,'#5a4010'],[-3,-1,2,3,'#e0b030'],[-1,-1,2,3,'#e0b030'],[1,-1,2,3,'#e0b030']],
   shells: [[-3,-3,2,6,'#c83a3a'],[-1,-3,2,6,'#c83a3a'],[1,-3,2,6,'#c83a3a'],[-3,-3,2,1,'#e8d8a0'],[-1,-3,2,1,'#e8d8a0'],[1,-3,2,1,'#e8d8a0']],
+  spellbook: [[-4,-4,8,8,'#4a1a6a'],[-3,-3,6,6,'#7a3aa0'],[-1,-4,2,8,'#e0c060']],
   bow: [[-2,-5,1,1,'#8a6a3a'],[-3,-4,1,1,'#8a6a3a'],[-4,-3,1,1,'#8a6a3a'],[-4,-2,1,1,'#8a6a3a'],[-4,-1,1,1,'#8a6a3a'],[-4,0,1,1,'#8a6a3a'],[-4,1,1,1,'#8a6a3a'],[-4,2,1,1,'#8a6a3a'],[-3,3,1,1,'#8a6a3a'],[-2,4,1,1,'#8a6a3a'],[-2,-4,1,8,'#e8e0c8']],
   arrow_basic: [[-4,-2,7,1,'#c8b890'],[-4,1,7,1,'#c8b890'],[3,-3,2,2,'#b0b8c0'],[3,0,2,2,'#b0b8c0'],[-5,-3,1,2,'#c04040'],[-5,0,1,2,'#c04040']],
   arrow_blue: [[-4,-2,7,1,'#c8b890'],[-4,1,7,1,'#c8b890'],[3,-3,2,2,'#b0b8c0'],[3,0,2,2,'#b0b8c0'],[-5,-3,1,2,'#4a7ad8'],[-5,0,1,2,'#4a7ad8']],
@@ -1336,7 +1340,10 @@ function foeShot(b){
   return false;
 }
 function bite(e){
-  PL.hp = Math.max(0, PL.hp - e.def.bite); PL.hurtT = .2; shake(.12); renderHP(); STATS.bites++;
+  if (!KAT.on){
+  if (agiOn() && Math.random() < .07){ popup(P.x, P.y - 14, 'DODGE', '#9fd0ff'); }
+  else { PL.hp = Math.max(0, PL.hp - e.def.bite * (strOn() ? .9 : 1) * (PL.frenzy > 0 ? .8 : 1)); PL.hurtT = .2; shake(.12); renderHP(); STATS.bites++; }
+}
   for (let k = 0; k < 6; k++) ATK.sparks.push({ x: P.x, y: P.y - 6, vx: (Math.random() - .5) * 80, vy: (Math.random() - .5) * 80 - 20, t: 0, life: .3 + Math.random() * .2, c: k % 2 ? '#b01818' : '#ff3b3b' });
 }
 function footDust(){ ATK.sparks.push({ x: P.x + (Math.random() - .5) * 3, y: P.y, vx: (Math.random() - .5) * 10, vy: -8, t: 0, life: .3, c: '#5a6a86' }); }
@@ -1600,6 +1607,10 @@ let FOE_SEQ = 0;
 const KILLS = {};
 function creditKill(by){
   STATS.kills++;
+  if (!NO_CREDIT && (!by || by === myUid())){
+    gainXP(intOn() ? 17.5 : 12.5);
+    if (PL.imbue && PL.imbue.t > 0 && activeItem() === PL.imbue.item) PL.mana += 5;
+  }
   if (!onlineNow()) return;
   const net = window.NET, u = by || net.user.uid;
   KILLS[u] = (KILLS[u] || 0) + 1;
@@ -1682,7 +1693,7 @@ addEventListener('net-hits', e => {                    // host: apply hits my fr
     HANDLED.add(key);
     if (h.unpin){ const u = FOES.find(o => o.id === h.id); if (u) u.pinned = false; window.NET.del('hits/' + key).catch(() => {}); continue; }
     const f = FOES.find(o => o.id === h.id && !o.remote && !o.dead && !o.gone);
-    if (f){ f.by = h.by; damageFoe(f, h.dmg, h.kb, h.nx, h.ny, h.pin); }
+    if (f){ f.by = h.by; REMOTE_HIT = true; try { damageFoe(f, h.dmg, h.kb, h.nx, h.ny, h.pin); } finally { REMOTE_HIT = false; } }
     window.NET.del('hits/' + key).catch(() => {});
   }
 });
@@ -2073,7 +2084,7 @@ function useMedkit(it){
   renderHB();
 }
 const HEALED = new Set();
-addEventListener('net-world', e => { const d = e.detail; if (d && d.dam && !DAM.open) startFlood(); });
+addEventListener('net-world', e => { const d = e.detail || {}; if (d.damOpen !== undefined && d.damOpen !== DAM.open) setDam(d.damOpen); else if (d.dam && !DAM.open) startFlood(); });
 addEventListener('net-heals', e => {
   const me = window.NET && window.NET.user ? window.NET.user.uid : null;
   for (const [key, h] of Object.entries(e.detail || {})){
@@ -2154,11 +2165,15 @@ function cgAt(gx, gy){                                 // coarse 4px cells for p
   const c = chunkAt(gx * 4, gy * 4);
   return c ? c.cg[((gy * 4 - c.y0) >> 2) * (CS / 4) + ((gx * 4 - c.x0) >> 2)] : 0;
 }
+function kindOf(ix, iy){
+  const f = hsh(ix, iy, 3);
+  return f < .18 ? 'park' : f < .28 ? 'lot' : f < .33 ? 'plaza' : f < .38 ? 'garden' : f < .41 ? 'rubble' : 'town';
+}
 function buildChunk(ix, iy){
   const x0 = ix * CS, y0 = iy * CS, x1 = x0 + CS, y1 = y0 + CS;
-  const c = { ix, iy, x0, y0, kind: 'town', mv: new Uint8Array(CS * CS), occ: new Uint8Array(CS * CS), cg: new Uint8Array((CS / 4) * (CS / 4)), stats: [], loot: [] };
-  const inTown = (x, y) => x >= 0 && x < 360 && y >= 0 && y < 203;
-  const townHit = (x, y, w, h) => x < 360 && x + w > 0 && y < 203 && y + h > 0;       // the hand-placed town is drawn separately
+  const c = { ix, iy, x0, y0, kind: kindOf(ix, iy), mv: new Uint8Array(CS * CS), occ: new Uint8Array(CS * CS), cg: new Uint8Array((CS / 4) * (CS / 4)), stats: [], loot: [] };
+  const inTown = (x, y) => x >= 0 && x < 360 && y >= 0 && y < 203;       // the hand-placed town is drawn separately
+  const townHit = (x, y, w, h) => x < 360 && x + w > 0 && y < 203 && y + h > 0;
   const put = (x, y, mv, oc) => {
     if (inTown(x, y)) return;
     const lx = x - x0, ly = y - y0; if (lx < 0 || ly < 0 || lx >= CS || ly >= CS) return;
@@ -2166,39 +2181,67 @@ function buildChunk(ix, iy){
   };
   const rect = (x, y, w, h, mv, oc) => { for (let j = Math.floor(y); j < Math.ceil(y + h); j++) for (let i = Math.floor(x); i < Math.ceil(x + w); i++) put(i, j, mv, oc); };
   const addBox = b => { if (b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0) c.stats.push({ k: b.y + b.h, x: b.x, y: b.y, f: (cx, cy) => drawBox(b, cx, cy) }); };
-  const f = hsh(ix, iy, 3);
-  c.kind = f < .18 ? 'park' : f < .28 ? 'lot' : 'town';
+  const block = (x, y, w, h, z, col, style) => { if (townHit(x, y, w, h)) return; rect(x, y, w, h, true, true); addBox(PB(x, y, w, h, z, mk(col), style)); };
   // the river runs across the whole city; the bridge and the dam are the only ways over
   for (let y = Math.max(RIVER[0], y0); y < Math.min(RIVER[1], y1); y++) for (let x = x0; x < x1; x++){
     if ((x >= BRIDGE[0] && x < BRIDGE[1]) || (x >= BRIDGE2[0] && x < BRIDGE2[1]) || (x >= DAMX[0] && x < DAMX[1])) continue;
     put(x, y, true, false);
   }
-  // the dam wall and the control room on the north bank
-  rect(DAMX[0], RIVER[0] - 4, DAMX[1] - DAMX[0], RIVER[1] - RIVER[0] + 8, true, true);
-  addBox(PB(DAMX[0], RIVER[0] - 4, DAMX[1] - DAMX[0], RIVER[1] - RIVER[0] + 8, 8, mk('#7d8590'), 'lines'));
-  rect(566, 168, 36, 38, true, true); addBox(PB(566, 168, 36, 38, 10, mk('#9aa4b8'), 'win'));
+  block(DAMX[0], RIVER[0] - 4, DAMX[1] - DAMX[0], RIVER[1] - RIVER[0] + 8, 8, '#7d8590', 'lines');       // the dam wall
+  // the control room on the north bank: walls, a door to the south, and the panel inside
+  for (const [x, y, w, h] of [[566, 168, 36, 5], [566, 168, 4, 38], [598, 168, 4, 38], [566, 202, 12, 4], [590, 202, 12, 4]]) block(x, y, w, h, 10, '#9aa4b8', 'win');
+  block(578, 178, 12, 6, 6, '#3a4a5a', 'lit');
   // the storage unit: thick walls, a door on the south side, shelves inside
-  const SR = [[STORE.x, STORE.y, STORE.w, 8], [STORE.x, STORE.y + STORE.h - 8, 76, 8], [STORE.x + 96, STORE.y + STORE.h - 8, STORE.w - 96, 8], [STORE.x, STORE.y, 8, STORE.h], [STORE.x + STORE.w - 8, STORE.y, 8, STORE.h]];
-  for (const [x, y, w, h] of SR){ rect(x, y, w, h, true, true); addBox(PB(x, y, w, h, 14, mk('#3d4a5c'), 'ribs')); }
-  for (let i = 0; i < 5; i++){ const sx = 800 + i * 28; rect(sx, 580, 3, 90, true, true); addBox(PB(sx, 580, 3, 90, 6, mk('#6b5a44'), 'ribs')); }
+  for (const [x, y, w, h] of [[STORE.x, STORE.y, STORE.w, 8], [STORE.x, STORE.y + STORE.h - 8, 76, 8], [STORE.x + 96, STORE.y + STORE.h - 8, STORE.w - 96, 8], [STORE.x, STORE.y, 8, STORE.h], [STORE.x + STORE.w - 8, STORE.y, 8, STORE.h]]) block(x, y, w, h, 14, '#3d4a5c', 'ribs');
+  for (let i = 0; i < 5; i++){ const sx = 800 + i * 28; block(sx, 580, 3, 90, 6, '#6b5a44', 'ribs'); }
+  const hm = (a, b) => hsh(ix * 7 + a, iy * 7 + b, 60);
+  const roadAt = (x, y) => isRoad(x, y);
   if (c.kind === 'park'){
     for (let gy = y0; gy < y1; gy += 22) for (let gx = x0; gx < x1; gx += 22){
       if (hsh(gx, gy, 5) > .5) continue;
       const tx = gx + 4 + Math.floor(hsh(gx, gy, 6) * 12), ty = gy + 4 + Math.floor(hsh(gx, gy, 8) * 12);
-      if (isRoad(tx - 4, ty) || isRoad(tx + 4, ty) || isRoad(tx, ty - 4) || isRoad(tx, ty + 4) || townHit(tx - 4, ty - 4, 9, 9)) continue;
+      if (roadAt(tx - 4, ty) || roadAt(tx + 4, ty) || roadAt(tx, ty - 4) || roadAt(tx, ty + 4) || townHit(tx - 4, ty - 4, 9, 9)) continue;
       rect(tx - 1, ty - 1, 2, 2, true, false);
       for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (dx * dx + dy * dy <= 9) put(tx + dx, ty - 4 + dy, false, true);
       const t = hsh(tx, ty, 9) < .3 ? 1 : 0;
       c.stats.push({ k: ty, x: tx, y: ty, f: (cx, cy) => drawTree(tx, ty, cx, cy, t) });
     }
+    for (let b = 0; b < 2; b++){
+      if (hm(b, 1) < .5) continue;
+      const bx = x0 + 10 + hm(b, 2) * (CS - 40), by = y0 + 10 + hm(b, 3) * (CS - 30);
+      if (!roadAt(bx, by)) block(bx, by, 12, 4, 3, '#6b4a2a', 'lines');
+    }
   }
   if (c.kind === 'lot'){
-    for (let i = 0; i < 4; i++){
-      if (hsh(ix, iy, 70 + i) > .55) continue;
+    for (let i = 0; i < 6; i++){
+      if (hsh(ix, iy, 70 + i) > .6) continue;
       const bx = x0 + 10 + hsh(ix, iy, 80 + i) * (CS - 30), by = y0 + 10 + hsh(ix, iy, 90 + i) * (CS - 30);
-      if (isRoad(bx, by) || townHit(bx, by, 8, 14)) continue;
-      const car = PB(bx, by, 8, 14, 4, mk(CARS[Math.floor(hsh(ix, iy, 100 + i) * CARS.length)]), 'lit');
-      rect(car.x, car.y, car.w, car.h, true, true); addBox(car);
+      if (roadAt(bx, by)) continue;
+      block(bx, by, 8, 14, 4, CARS[Math.floor(hsh(ix, iy, 100 + i) * CARS.length)], 'lit');
+    }
+  }
+  if (c.kind === 'plaza'){
+    if (!isRoadX(x0 + 80) && !isRoadY(y0 + 80)){
+      block(x0 + 56, y0 + 56, 48, 48, 4, '#5f7285', 'lines');                  // the fountain basin
+      block(x0 + 66, y0 + 66, 28, 28, 6, '#7fb0d0', 'lines');                  // the water
+    }
+    for (let b = 0; b < 4; b++){
+      const bx = x0 + 14 + b * 34, by = y0 + 14;
+      if (!roadAt(bx, by)) block(bx, by, 14, 4, 3, '#6b4a2a', 'lines');
+    }
+  }
+  if (c.kind === 'garden'){
+    for (let b = 0; b < 14; b++){
+      const bx = x0 + 6 + hm(b, 4) * (CS - 20), by = y0 + 6 + hm(b, 5) * (CS - 20);
+      if (roadAt(bx, by) || roadAt(bx + 8, by + 8)) continue;
+      block(bx, by, 8, 8, 6, b % 2 ? '#2f6a3a' : '#3d7d46', 'lines');
+    }
+  }
+  if (c.kind === 'rubble'){
+    for (let b = 0; b < 14; b++){
+      const bx = x0 + 4 + hm(b, 6) * (CS - 14), by = y0 + 4 + hm(b, 7) * (CS - 14), w = 4 + Math.floor(hm(b, 8) * 6), h = 3 + Math.floor(hm(b, 9) * 5);
+      if (roadAt(bx, by)) continue;
+      block(bx, by, w, h, 2 + Math.floor(hm(b, 10) * 3), ['#6a5a4a', '#7a7a7a', '#5a4a3a'][b % 3], 'lines');
     }
   }
   if (c.kind === 'town'){
@@ -2209,8 +2252,18 @@ function buildChunk(ix, iy){
       for (let x = bx - 2; x <= bx + w + 2 && !road; x++) if (isRoadX(x)) road = true;
       for (let y = by - 2; y <= by + h + 2 && !road; y++) if (isRoadY(y)) road = true;
       if (road || townHit(bx, by, w, h)) continue;
+      const z = 4 + Math.floor(hsh(gx, gy, 14) * 9), roof = ROOF[Math.floor(hsh(gx, gy, 15) * ROOF.length)];
       rect(bx, by, w, h, true, true);
-      addBox(PB(bx, by, w, h, 4 + Math.floor(hsh(gx, gy, 14) * 9), mk(ROOF[Math.floor(hsh(gx, gy, 15) * ROOF.length)]), hsh(gx, gy, 16) < .5 ? 'win' : 'vents'));
+      addBox(PB(bx, by, w, h, z, mk(roof), hsh(gx, gy, 16) < .5 ? 'win' : 'vents'));
+      if (hsh(gx, gy, 18) < .4 && w > 22 && h > 22) addBox(PB(bx + 5, by + 5, w - 10, h - 10, z + 4, mk(ROOF[Math.floor(hsh(gx, gy, 19) * ROOF.length)]), 'lines'));   // a penthouse
+    }
+    for (let x = 30; x < WW; x += 110){
+      if (x < x0 - 20 || x > x1) continue;
+      for (let y = 60; y < WH; y += 90){
+        if (y < y0 - 20 || y > y1) continue;
+        const px = x + 13, py = y + 13;
+        if (px >= x0 && px < x1 && py >= y0 && py < y1) block(px, py, 2, 2, 16, '#c8c8c8', 'lit');   // street lamps at the corners
+      }
     }
   }
   for (const it of storeLoot()) if (it.x >= x0 && it.x < x1 && it.y >= y0 && it.y < y1) c.loot.push(it);
@@ -2246,7 +2299,8 @@ function frameStats(cx, cy){                           // town statics plus visi
   }
   return out.sort((a, b) => a.k - b.k);
 }
-function refreshLoot(nodeLoot){                        // the loot lying around: streamed items nobody has taken, plus room loot
+function refreshLoot(nodeLoot){
+  if (nodeLoot) NODE_LOOT_LAST = nodeLoot;                        // the loot lying around: streamed items nobody has taken, plus room loot
   LOOT.length = 0;
   const seen = new Set();
   for (const c of CHUNKS.values()) for (const it of c.loot){
@@ -2265,14 +2319,55 @@ function buildGround(){
   const g = c.getContext('2d');
   g.fillStyle = '#5d6676'; g.fillRect(0, 0, WW, WH);
   for (let iy = 0; iy < WH / CS; iy++) for (let ix = 0; ix < WW / CS; ix++){
-    const f = hsh(ix, iy, 3);
-    if (f < .18){ g.fillStyle = '#2f6e4a'; g.fillRect(ix * CS, iy * CS, CS, CS); }
-    else if (f < .28){ g.fillStyle = '#3a4352'; g.fillRect(ix * CS, iy * CS, CS, CS); }
+    const k = kindOf(ix, iy), x = ix * CS, y = iy * CS;
+    if (k === 'park'){
+      g.fillStyle = '#2f6e4a'; g.fillRect(x, y, CS, CS);
+      for (let d = 0; d < 60; d++){ g.fillStyle = d % 2 ? '#3a7d55' : '#266040'; g.fillRect(x + Math.floor(hsh(ix, iy, 200 + d) * (CS - 2)), y + Math.floor(hsh(ix, iy, 300 + d) * (CS - 2)), 2, 2); }
+    } else if (k === 'lot'){
+      g.fillStyle = '#3a4352'; g.fillRect(x, y, CS, CS);
+      g.fillStyle = '#c8c8b0'; for (let sx = 8; sx < CS; sx += 16) g.fillRect(x + sx, y + 6, 1, 26);
+    } else if (k === 'plaza'){
+      g.fillStyle = '#8a8f99'; g.fillRect(x, y, CS, CS);
+      g.fillStyle = '#7a7f89'; for (let i = 0; i < CS; i += 20){ g.fillRect(x + i, y, 1, CS); g.fillRect(x, y + i, CS, 1); }
+    } else if (k === 'garden'){
+      g.fillStyle = '#3f7a4a'; g.fillRect(x, y, CS, CS);
+      for (let d = 0; d < 80; d++){ g.fillStyle = d % 3 ? '#4f8a58' : '#2f6a3a'; g.fillRect(x + Math.floor(hsh(ix, iy, 400 + d) * (CS - 2)), y + Math.floor(hsh(ix, iy, 500 + d) * (CS - 2)), 2, 2); }
+    } else if (k === 'rubble'){
+      g.fillStyle = '#4f463a'; g.fillRect(x, y, CS, CS);
+      for (let d = 0; d < 50; d++){ g.fillStyle = ['#3a3228', '#6a6258', '#5a5048'][d % 3]; g.fillRect(x + Math.floor(hsh(ix, iy, 600 + d) * (CS - 3)), y + Math.floor(hsh(ix, iy, 700 + d) * (CS - 3)), 1 + d % 3, 1 + d % 2); }
+    }
+  }
+  g.fillStyle = '#6f7889';                                 // sidewalks along the roads
+  for (let x = 30; x < WW; x += 110) g.fillRect(x - 8, 0, 28, WH);
+  for (let y = 60; y < WH; y += 90) g.fillRect(0, y - 8, WW, 28);
+  for (let iy = 0; iy < WH / CS; iy++) for (let ix = 0; ix < WW / CS; ix++){
+    if (kindOf(ix, iy) !== 'town') continue;
+    const x = ix * CS, y = iy * CS;
+    g.fillStyle = '#626b7b'; for (let i = 0; i < CS; i += 14){ g.fillRect(x + i, y, 1, CS); g.fillRect(x, y + i, CS, 1); }   // paving joints
+    for (let d = 0; d < 6; d++){                            // cracks
+      g.fillStyle = '#3e4450';
+      g.fillRect(x + Math.floor(hsh(ix, iy, 800 + d) * CS), y + Math.floor(hsh(ix, iy, 820 + d) * CS), 1, 6 + Math.floor(hsh(ix, iy, 840 + d) * 8));
+    }
+    for (let d = 0; d < 2; d++){                            // manholes
+      const mx = x + Math.floor(hsh(ix, iy, 860 + d) * (CS - 10)), my = y + Math.floor(hsh(ix, iy, 870 + d) * (CS - 10));
+      g.fillStyle = '#2a2f38'; g.fillRect(mx, my, 6, 6);
+      g.fillStyle = '#8a92a0'; g.fillRect(mx + 1, my + 1, 4, 1);
+    }
+    if (hsh(ix, iy, 880) < .5){                             // a puddle
+      const px = x + Math.floor(hsh(ix, iy, 881) * (CS - 22)), py = y + Math.floor(hsh(ix, iy, 882) * (CS - 10));
+      g.fillStyle = '#34507a'; g.fillRect(px, py, 16, 5);
+      g.fillStyle = '#5a7aa0'; g.fillRect(px + 2, py + 1, 6, 1);
+    }
   }
   g.fillStyle = '#2b4577';
   for (let x = 30; x < WW; x += 110) g.fillRect(x, 0, 12, WH);
   for (let y = 60; y < WH; y += 90) g.fillRect(0, y, WW, 12);
+  g.fillStyle = '#d8d8d0';                                 // crosswalks at the intersections
+  for (let x = 30; x < WW; x += 110) for (let y = 60; y < WH; y += 90){
+    for (let k = 0; k < 12; k += 2){ g.fillRect(x + k, y - 14, 1, 8); g.fillRect(x + k, y + 18, 1, 8); }
+  }
   g.fillStyle = '#4a5260'; g.fillRect(STORE.x, STORE.y, STORE.w, STORE.h);
+  g.fillStyle = '#5a6270'; g.fillRect(570, 173, 28, 29);                     // the control room floor
   g.fillStyle = '#161b24';
   g.fillRect(0, 0, WW, 12); g.fillRect(0, WH - 12, WW, 12); g.fillRect(0, 0, 12, WH); g.fillRect(WW - 12, 0, 12, WH);
   g.fillStyle = '#c4a13a';
@@ -2332,20 +2427,24 @@ function drawRiver(cx, cy){
     ctx.fillStyle = '#5e4628';
     for (let y = RIVER[0]; y < RIVER[1]; y += 6) ctx.fillRect(a - cx, y - cy, b - a, 1);
   }
+  if (DAM.ponds && !DAM.flooded){                         // the bridge is back, with puddles where the water was
+    ctx.fillStyle = '#2a5f9a'; for (let i = 0; i < 7; i++) ctx.fillRect(BRIDGE[0] - cx + 4 + (i * 11) % 28, RIVER[0] - cy + 6 + (i * 31) % (rh - 14), 8 + (i % 3) * 3, 4);
+    ctx.fillStyle = '#5a8fc8'; for (let i = 0; i < 7; i++) ctx.fillRect(BRIDGE[0] - cx + 6 + (i * 11) % 28, RIVER[0] - cy + 7 + (i * 31) % (rh - 14), 3, 1);
+  }
   if (DAM.open && !DAM.flooded){                          // the surge, running east over the bridge
     const front = Math.min(BRIDGE[1] + 20, DAMX[1] + (performance.now() - DAM.t) * .4);
     ctx.fillStyle = 'rgba(190,230,255,.5)'; ctx.fillRect(DAMX[1] - cx, RIVER[0] - cy, front - DAMX[1], rh);
   }
 }
-function startFlood(){
+function startFlood(){                                 // (kept for older messages)
   if (DAM.open) return;
   DAM.open = true; DAM.t = performance.now(); msg('THE DAM IS OPEN: RUN!');
 }
 function activateDam(){
   if (!started || PL.dead) return;
-  if (DAM.open){ msg('THE DAM IS ALREADY OPEN'); return; }
   if (Math.hypot(P.x - CTRL_PANEL.x, P.y - 4 - CTRL_PANEL.y) > 40){ msg('GO TO THE CONTROL PANEL'); return; }
-  if (onlineNow()) window.NET.setWorld({ dam: Date.now() }).catch(() => {}); else startFlood();
+  if (onlineNow()) window.NET.setWorld({ damOpen: !DAM.open, damT: Date.now() }).catch(() => {});
+  else setDam(!DAM.open);
 }
 function updateFlood(dt){
   if (!started) return;
@@ -2359,7 +2458,7 @@ function updateFlood(dt){
     }
   }
   if (DAM.open && !DAM.flooded && performance.now() - DAM.t > 1200){
-    DAM.flooded = true;
+    DAM.flooded = true; DAM.ponds = true;
     if (inBridge(P.x, P.y - 4)) PL.hp = 0;               // you were on the bridge
     if (amHost()) for (const f of FOES) if (!f.dead && !f.gone && !f.remote && inBridge(f.x, f.y)) damageFoe(f, 9999, 0, 0, 0);
     msg('THE BRIDGE IS GONE');
@@ -2390,15 +2489,16 @@ function useGadget(){
 function hornBlast(x, y){
   sfx('hit', .6); popup(x, y - 16, 'HONK!', '#ffe9a8');
   spawnFx({ kind: 'horn', x, y }); sendFx({ kind: 'horn', x, y });
-  if (authority()) applyHorn(x, y);
+  if (authority()) applyHorn(x, y, myUid());
 }
-function applyHorn(x, y){                               // pulls every zombie in earshot toward the horn; close ones are stunned
+function applyHorn(x, y, by){            // pulls every zombie in earshot toward the horn; close ones are stunned and hurt
   noise(x, y, 400);
   for (const e of FOES){
     if (e.dead || e.hidden || e.remote || e.gone) continue;
     const d = Math.hypot(e.x - x, e.y - y);
     if (d > 400) continue;
-    if (d <= 200) e.stun = 2;
+    if (d <= 200){ e.stun = 2; e.by = by; damageFoe(e, 40, 0, 0, 0); }
+    if (e.dead) continue;
     e.state = 'investigate'; e.goal = { x, y }; e.path = null;
   }
 }
@@ -2410,6 +2510,7 @@ function stepFlare(p, dt){
   const sp = p.v * dt, nx = p.x + Math.cos(p.a) * sp, ny = p.y + Math.sin(p.a) * sp;
   p.dist += sp;
   if (blockedAt(nx, ny, 0, 0) || p.dist >= p.range){
+    for (const e of FOES){ if (!e.dead && !e.hidden && !e.gone && Math.hypot(e.x - p.x, e.y - 5 - p.y) <= 28) damageFoe(e, 20, 0, 0, 0); }
     const o = { kind: 'flare', x: p.x, y: p.y };
     spawnFx(o, authority()); sendFx(o); p.done = true; return;
   }
@@ -2465,7 +2566,8 @@ function updateGadgets(dt){
   for (let i = FIRES.length - 1; i >= 0; i--){ FIRES[i].t += dt; if (FIRES[i].t >= FIRES[i].life) FIRES.splice(i, 1); }
   for (let i = BLASTS.length - 1; i >= 0; i--){ BLASTS[i].t += dt; if (BLASTS[i].t >= BLASTS[i].life) BLASTS.splice(i, 1); }
   fireClock += dt;
-  while (fireClock >= FIRE_TICK){ fireClock -= FIRE_TICK; fireTick(); }
+  for (let n = 0; fireClock >= FIRE_TICK && n < 8; n++){ fireClock -= FIRE_TICK; fireTick(); }
+  if (fireClock >= FIRE_TICK) fireClock = 0;
 }
 addEventListener('net-acts', e => {                     // effects other players made
   const me = window.NET && window.NET.user ? window.NET.user.uid : null;
@@ -2474,7 +2576,7 @@ addEventListener('net-acts', e => {                     // effects other players
     ACTED.add(key);
     if (!me || a.by === me || Date.now() - (a.t || 0) > 10000) continue;
     const host = !!window.NET.isHost;
-    if (a.kind === 'horn'){ spawnFx(a); if (host) applyHorn(a.x, a.y); }
+    if (a.kind === 'horn'){ spawnFx(a); if (host) applyHorn(a.x, a.y, a.by); }
     else if (a.kind === 'flare') spawnFx(a, host);
     else if (a.kind === 'fire') spawnFx(a, false);
     else if (a.kind === 'boom') spawnFx(a);
@@ -2487,6 +2589,9 @@ addEventListener('net-acts', e => {                     // effects other players
     else if (a.kind === 'pause_resume'){ if (host && PAUSE_ON){ PAUSE_SET.add(a.by); checkResume(); } }
     else if (a.kind === 'unpause'){ PAUSE_ON = false; msg('GAME RESUMED'); }
     else if (a.kind === 'seed') setRunSeed(a.seed);
+    else if (a.kind === 'hp'){ if (a.to === myUid()) PL.hp = Math.min(PL.max, PL.hp + a.amt); }
+    else if (a.kind === 'buff'){ if (a.to === myUid()) PL.frenzy = 5; }
+    else if (a.kind === 'midas'){ if (host) killIds(a.ids); }
     else if (a.kind === 'heli') startHeli(a);
     else if (a.kind === 'crate_open'){ const c = CRATES.find(q => q.cid === a.cid); if (c) openCrate(c, false); }
   }
@@ -2605,6 +2710,8 @@ function fxBlood(x, y, n, big){
   for (let k = 0; k < (big ? 14 : 5); k++) PARTS.push({ x, y: y - 4, vx: (Math.random() - .5) * 120, vy: -40 - Math.random() * 90, g: 260, t: 0, life: .5 + Math.random() * .4, c: '#9a1a1a' });
 }
 function fxHit(e, dmg, kb, nx, ny){
+  nx = nx || 0; ny = ny || 0;
+  if (PL.frenzy > 0 && !REMOTE_HIT && dmg > 0 && !(kb === 0 && dmg === FIRE_DMG)) PL.hp = Math.min(PL.max, PL.hp + dmg * .1);   // Frenzy lifesteal
   if (e.dying || e.dead) return;
   if (kb === 0 && dmg === FIRE_DMG) return;              // fire burns, it doesn't bleed
   const lethal = e.hp - dmg <= 0;
@@ -2757,6 +2864,7 @@ function arrowHit(p, e){
   if (p.ar.poison) POISONS.push({ e, next: .5, ticks: 6 });                   // 10 damage every half second for 3 seconds
   if (p.key === 'arrow_blue' && !p.tools.length) sendStun(x, y, 14, 1, true);   // pin to the nearest wall, or stun (not with a tool loaded)
   const T = p.tools;
+  for (const tn of T) burstAt(x, y, TOOL_COLOR[tn] || '#ffffff', 10, 90);
   if (T.includes('tool_alert')) addZone('alert', x, y);
   if (T.includes('tool_trap')){ addZone('net', x, y); sendStun(x, y, 40, 1.75, false); }
   if (T.includes('tool_shatter')) SHATTERS.push({ x, y, t: 0 });
@@ -2817,6 +2925,7 @@ function updateBow(dt){
   const tick = zoneClock >= .5; if (tick) zoneClock -= .5;
   for (let i = ZONES.length - 1; i >= 0; i--){
     const z = ZONES[i]; z.t += dt;
+    z.fx = (z.fx || 0) + dt; if (z.fx > .1){ z.fx = 0; zoneFx(z); }
     if (tick && z.sim && z.zk === 'alert') noise(z.x, z.y, 300);              // alert: blaring lights draw zombies in
     if (tick && z.sim && z.zk === 'mist'){                                    // toxic mist
       for (const e of FOES){
@@ -2836,28 +2945,69 @@ function updateBow(dt){
     if (sh.t >= .33){ blast(sh.x, sh.y, 50, '#ffb050'); SHATTERS.splice(i, 1); }   // delayed explosion
   }
 }
+const TOOL_COLOR = { tool_alert: '#ff3030', tool_pierce: '#c8ccd4', tool_trap: '#e8e8f0', tool_shatter: '#ffb050', tool_mist: '#8aff6a', tool_smoke: '#8a8a92', tool_burn: '#ff7a2a', tool_split: '#e8e8ff' };
+function burstAt(x, y, c, n, sp){
+  for (let k = 0; k < n; k++){
+    const a = Math.random() * Math.PI * 2, v = sp * (.4 + Math.random() * .6);
+    PARTS.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, g: 120, t: 0, life: .35 + Math.random() * .35, c, s: 1 + (k % 3 === 0 ? 1 : 0) });
+  }
+}
+function zoneFx(z){                                    // particles that drift off each zone
+  const r = () => Math.random() - .5;
+  if (z.zk === 'mist') PARTS.push({ x: z.x + r() * 90, y: z.y + r() * 40, vx: r() * 6, vy: -16 - Math.random() * 14, g: 0, t: 0, life: .9 + Math.random() * .5, c: '#a8ff8a', s: 1 });
+  else if (z.zk === 'smoke') PARTS.push({ x: z.x + r() * 110, y: z.y + r() * 110, vx: r() * 10, vy: -4 - Math.random() * 4, g: 0, t: 0, life: 1.4, c: '#5a5a64', s: 2 });
+  else if (z.zk === 'alert') PARTS.push({ x: z.x + r() * 70, y: z.y + r() * 70, vx: r() * 30, vy: -40 - Math.random() * 40, g: 160, t: 0, life: .45, c: Math.random() < .5 ? '#ff3030' : '#ffd0d0', s: 1 });
+}
 function drawZones(cx, cy){
-  const now = performance.now();
+  const now = performance.now(), t = now / 1000;
   ctx.save();
   for (const z of ZONES){
-    const x = Math.round(z.x - cx), y = Math.round(z.y - cy), k = z.t / z.life, fade = Math.min(1, (z.life - z.t) / .5);
-    if (z.zk === 'alert'){
-      ctx.globalAlpha = (Math.floor(now / 150) % 2 ? .55 : .15) * fade; ctx.fillStyle = '#ff2a2a';
-      ctx.beginPath(); ctx.arc(x, y, 60, 0, Math.PI * 2); ctx.fill();
-    } else if (z.zk === 'mist'){
-      ctx.globalAlpha = .35 * fade * (.8 + .2 * Math.sin(now / 200 + z.x)); ctx.fillStyle = '#7adc4a';
-      ctx.beginPath(); ctx.arc(x, y, 50, 0, Math.PI * 2); ctx.fill();
-    } else if (z.zk === 'smoke'){
-      ctx.globalAlpha = fade; ctx.fillStyle = '#101014';
-      ctx.beginPath(); ctx.arc(x, y, 70, 0, Math.PI * 2); ctx.fill();
-    } else if (z.zk === 'net'){
-      ctx.globalAlpha = .6 * fade; ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = 1;
+    const x = Math.round(z.x - cx), y = Math.round(z.y - cy), fade = Math.min(1, (z.life - z.t) / .5), grow = Math.min(1, z.t / .25);
+    if (z.zk === 'alert'){                              // a spinning red and blue beacon with a pulsing ring
+      ctx.globalCompositeOperation = 'lighter';
+      const sp = t * 4.5;
+      for (let b = 0; b < 2; b++){
+        const a = sp + b * Math.PI;
+        ctx.globalAlpha = (.4 + .25 * Math.sin(t * 20 + b)) * fade * grow;
+        ctx.fillStyle = b ? '#4a7bff' : '#ff2a2a';
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 80, a - .35, a + .35); ctx.closePath(); ctx.fill();
+      }
+      ctx.globalAlpha = (Math.floor(now / 150) % 2 ? .6 : .2) * fade;
+      ctx.drawImage(glowSprite('alertglow', 60, [[0, 'rgba(255,40,40,.9)'], [.6, 'rgba(255,40,40,.35)'], [1, 'rgba(0,0,0,0)']]), x - 60, y - 60);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = (1 - (t * 2) % 1) * fade; ctx.strokeStyle = '#ff6a6a'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, 10 + 50 * ((t * 2) % 1), 0, Math.PI * 2); ctx.stroke();
+    } else if (z.zk === 'mist'){                        // layered toxic clouds that drift and swell
+      ctx.globalCompositeOperation = 'source-over';
+      const mist = glowSprite('mistpuff', 36, [[0, 'rgba(160,255,130,.75)'], [.5, 'rgba(90,200,70,.35)'], [1, 'rgba(0,0,0,0)']]);
+      for (let b = 0; b < 5; b++){
+        const a = t * .6 + b * 1.26, r = 14 + 14 * Math.sin(t * 1.5 + b * 2);
+        ctx.globalAlpha = .35 * fade * grow;
+        ctx.drawImage(mist, x + Math.cos(a) * r - 36, y + Math.sin(a) * r * .6 - 36);
+      }
+      ctx.globalAlpha = .4 * fade * grow;
+      ctx.drawImage(glowSprite('mistcore', 50, [[0, 'rgba(180,255,150,.5)'], [1, 'rgba(0,0,0,0)']]), x - 50, y - 50);
+    } else if (z.zk === 'smoke'){                       // a blinding core with churning grey puffs at the edge
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fade * grow; ctx.fillStyle = '#101014';
+      ctx.beginPath(); ctx.arc(x, y, 66, 0, Math.PI * 2); ctx.fill();
+      const puff = glowSprite('smokepuff', 30, [[0, 'rgba(70,70,78,1)'], [.6, 'rgba(40,40,46,.9)'], [1, 'rgba(16,16,20,0)']]);
+      for (let b = 0; b < 6; b++){
+        const a = t * .4 + b * (Math.PI / 3), r = 62 + 6 * Math.sin(t * 2 + b);
+        ctx.globalAlpha = fade * grow;
+        ctx.drawImage(puff, x + Math.cos(a) * r - 30, y + Math.sin(a) * r - 30);
+      }
+    } else if (z.zk === 'net'){                         // a mesh of rings and spokes that wobbles and tightens
+      ctx.globalCompositeOperation = 'source-over';
+      const wob = Math.sin(t * 7) * 1.5;
+      ctx.globalAlpha = .8 * fade * grow; ctx.strokeStyle = '#e8e8f0'; ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let i = -40; i <= 40; i += 8){ ctx.moveTo(x + i - 40, y - 40); ctx.lineTo(x + i + 40, y + 40); ctx.moveTo(x + i + 40, y - 40); ctx.lineTo(x + i - 40, y + 40); }
+      for (let rr = 12; rr <= 42; rr += 10){ ctx.moveTo(x + rr + wob, y); ctx.ellipse(x, y, rr + wob, (rr + wob) * .6, 0, 0, Math.PI * 2); }
+      for (let a = 0; a < 8; a++){ const ca = a * Math.PI / 4 + wob * .05; ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ca) * 42, y + Math.sin(ca) * 25); }
       ctx.stroke();
     }
   }
-  ctx.restore(); ctx.globalAlpha = 1;
+  ctx.restore(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
 function drawBowProj(cx, cy){
   ctx.save();
@@ -2903,6 +3053,7 @@ const DESC = {
   tool_mist: 'Mist. Sprays toxic mist: 10 damage plus 2.5% of max HP every 0.5 seconds for 2.5 seconds.',
   tool_smoke: 'Smoke. Blinds everyone inside for 6 seconds and slows players by 25%.',
   tool_burn: 'Burn. Triggers a Molotov on hit.',
+  spellbook: 'Spell book. Holds your magic: zombie kills fill your XP bar, J converts XP into mana, P opens the spell book.',
   tool_split: 'Split. Breaks into 32 shards at the target, 10 damage each.'
 };
 const TIP = document.createElement('div');
@@ -3061,7 +3212,7 @@ addEventListener('keydown', e => {                       // keys that belong to 
   if (PAUSE_ON && k === '2'){ e.stopImmediatePropagation(); return; }
   if (started && VOTE_ST.list.length && (k === '1' || k === '2')){ e.stopImmediatePropagation(); castVote(k); return; }
   if (k === '/' && started && !INV.open && !GUI_OPEN && !bowMenuOpen){ e.preventDefault(); e.stopImmediatePropagation(); openChat(); return; }
-  if (k === 'Escape' && started && !INV.open && !bowMenuOpen){ e.stopImmediatePropagation(); toggleGUI(); }
+  if (k === 'Escape' && started && !INV.open && !bowMenuOpen && !BOOK_OPEN){ e.stopImmediatePropagation(); toggleGUI(); }
 }, true);
 
 /* zombies: a distinct build for each kind, with a walk cycle, attack lunge, hit flinch and collapse */
@@ -3139,15 +3290,16 @@ function drawFoe(e, cx, cy){
 }
 
 /* ---------- random runs and the helicopter crate drops ---------- */
-let RUN_SEED = Math.floor(Math.random() * 1e9), HELI_SEQ = 0;
+let RUN_SEED = Math.floor(Math.random() * 1e9), HELI_SEQ = 0, NODE_LOOT_LAST = null;
 const HELIS = [], CRATES = [];
 const lhsh = (a, b, c) => hsh(a + RUN_SEED * 131, b + RUN_SEED * 17, c + 500);
 function setRunSeed(sd){
   RUN_SEED = sd; CHUNKS.clear(); STORE_LOOT = null; TAKEN.clear(); HELIS.length = 0; CRATES.length = 0;
-  if (typeof refreshLoot === 'function') refreshLoot();
+  if (typeof refreshLoot === 'function') refreshLoot(onlineNow() ? (NODE_LOOT_LAST || {}) : undefined);
 }
 function newRunSeed(){
   const sd = Math.floor(Math.random() * 1e9);
+  if (onlineNow() && window.NET.isHost) window.NET.setLoot({}).catch(() => {});   // the old run's loot goes
   setRunSeed(sd);
   if (onlineNow()) sendFx({ kind: 'seed', seed: sd });
 }
@@ -3198,11 +3350,14 @@ function openCrate(c, send){
   const i = CRATES.indexOf(c); if (i < 0) return;
   CRATES.splice(i, 1);
   c.items.forEach((id, k) => {
-    const it = mkItem(DEF[id]);
-    it.x = c.x + (k - 1) * 9; it.y = c.y + 8; it.nid = 'cr' + c.cid + '_' + k;
-    LOOSE.push(it);
+    const nid = 'cr' + c.cid + '_' + k, x = c.x + (k - 1) * 9, y = c.y + 8;
+    if (onlineNow()){
+      if (send) window.NET.addLoot(nid, { d: id, x, y }).catch(() => {});
+    } else {
+      const it = mkItem(DEF[id]); it.x = x; it.y = y; it.nid = nid; LOOSE.push(it);
+    }
   });
-  if (typeof refreshLoot === 'function') refreshLoot();
+  if (!onlineNow() && typeof refreshLoot === 'function') refreshLoot();
   if (send) sendFx({ kind: 'crate_open', cid: c.cid });
   msg('CRATE OPENED');
 }
@@ -3235,12 +3390,342 @@ function drawCrates(cx, cy){
   }
 }
 
+function tryDamPanel(){
+  if (!started || PL.dead) return false;
+  if (Math.hypot(P.x - CTRL_PANEL.x, P.y - 4 - CTRL_PANEL.y) > 30) return false;
+  activateDam(); return true;
+}
+/* ---------- attributes, XP, mana, the dam's gates ---------- */
+const strOn = () => PLAYER.attrs.STR > BASE.STR, agiOn = () => PLAYER.attrs.AGI > BASE.AGI, intOn = () => PLAYER.attrs.INT > BASE.INT;
+PL.xp = 0; PL.mana = 0;
+let magicTick = 0;
+function gainXP(n){ PL.xp = Math.min(100, PL.xp + n); }
+function ownsBook(){ return INV.hb.some(i => i && i.def.id === 'spellbook') || INV.g.some(row => row.some(i => i && i.def.id === 'spellbook')); }
+function convertXP(){
+  if (!started || PL.dead) return;
+  if (!ownsBook()) return msg('YOU NEED A SPELL BOOK');
+  if (PL.xp < 1) return msg('NO XP TO CONVERT');
+  const rate = intOn() ? 2 : 3, gain = Math.floor(PL.xp / rate);
+  PL.mana += gain; PL.xp = 0; msg('+' + gain + ' MANA');
+}
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'j' && started && !INV.open && !CHAT_OPEN) convertXP(); });
+const MAGIC_HUD = document.createElement('div');
+MAGIC_HUD.style.cssText = 'position:fixed;left:10px;top:44px;width:200px;font:11px monospace;color:#e8d8d8;pointer-events:none;z-index:30;';
+MAGIC_HUD.innerHTML = '<div>XP <span id="xpt">0/100</span></div>'
+  + '<div style="height:6px;background:#2a1a1a;margin:3px 0 6px"><div id="xpf" style="height:6px;width:0;background:#7fd0ff"></div></div>'
+  + '<div>MANA <span id="mnt">0</span></div>';
+document.body.appendChild(MAGIC_HUD);
+function updateMagic(dt){
+  if (!started){ PL.xp = 0; PL.mana = 0; }
+  const want = strOn() ? 120 : 100;                     // STR: +20 max health
+  if (PL.max !== want){ PL.hp += want - PL.max; PL.max = want; }
+  magicTick += dt;
+  if (magicTick < .1) return;
+  magicTick = 0;
+  document.getElementById('xpf').style.width = PL.xp + '%';
+  document.getElementById('xpt').textContent = Math.floor(PL.xp) + '/100';
+  document.getElementById('mnt').textContent = Math.floor(PL.mana);
+  updateAttrHUD();
+}
+function setDam(open){                                  // the gates: open lets the water through, closed lets it recede
+  if (open){
+    if (DAM.open) return;
+    DAM.open = true; DAM.t = performance.now(); msg('THE DAM IS OPEN: RUN!');
+  } else {
+    if (!DAM.open) return;
+    DAM.open = false; DAM.flooded = false; msg('DAM CLOSED: THE WATER RECEDES');
+  }
+}
+
+/* ---------- the spell book, spells, and the spell bar ---------- */
+let NO_CREDIT = false, BOOK_OPEN = false, REMOTE_HIT = false;
+const SPELLS = {
+  bolt:   { name: 'Lightning Bolt', cost: 10, cd: 5, mode: 'chain', desc: 'Chain: click an area. Lightning hits the nearest enemy for 65 damage, then bounces to 4 more nearby enemies. Strike: click an area for one big bolt, 200 damage in a small area.' },
+  reave:  { name: 'Life Reave', cost: 20, cd: 8, desc: 'Click an enemy or an ally. For 5 seconds you drain them: an enemy loses 10% of its max HP each second and heals you by that amount; an ally drains 7.5% of your HP each second and heals them 7.5%. The reave breaks if you get too far away. C cancels it.' },
+  frenzy: { name: 'Frenzy', cost: 15, cd: 10, desc: 'Click yourself or an ally. For 5 seconds: +25% movement speed, 20% less damage taken, and 10% lifesteal.' },
+  midas:  { name: 'Midas', cost: 50, cd: 30, desc: 'Turns up to 5 enemies you can see into gold; they die instantly. Walk onto the gold and press Enter to take it: +12 mana and +15 XP each.' },
+  imbue:  { name: 'Mana Item', cost: 60, cd: 40, desc: 'Press 1-5 to pick a hotbar item. For 6 seconds, every zombie you kill with it gives +5 mana.' }
+};
+const SPELL_ORDER = ['bolt', 'reave', 'frenzy', 'midas', 'imbue'];
+const SP = { unlocked: {}, equipped: [null, null, null], cd: {}, arm: null, reave: null, gold: [], bolts: [], sel: 'bolt', attPts: 0, buys: 0 };
+const BOOK_EL = document.createElement('div');
+BOOK_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:600px;height:360px;background:linear-gradient(90deg,#f4e8c4 0 49%,#3a2414 49% 51%,#f4e8c4 51% 100%);border:3px solid #5a3a1a;border-radius:6px;display:none;z-index:68;font:12px monospace;color:#2a1a10;box-shadow:0 6px 24px rgba(0,0,0,.7);';
+document.body.appendChild(BOOK_EL);
+const SPELLBAR = document.createElement('div');
+SPELLBAR.style.cssText = 'position:fixed;left:50%;bottom:92px;transform:translateX(-50%);display:flex;gap:6px;z-index:31;pointer-events:none;font:11px monospace;';
+document.body.appendChild(SPELLBAR);
+const BTN = 'cursor:pointer;background:#e8d4a0;border:1px solid #5a3a1a;color:#2a1a10;font:12px monospace;padding:4px 6px;margin:3px 3px 3px 0;';
+function spSpend(id){ PL.mana -= SPELLS[id].cost; SP.cd[id] = performance.now() + SPELLS[id].cd * 1000; }
+function spNearestFoe(x, y, r){
+  let best = null, bd = r;
+  for (const e of FOES){
+    if (e.dead || e.hidden || e.gone) continue;
+    const d = Math.hypot(e.x - x, e.y - 5 - y);
+    if (d < bd){ bd = d; best = e; }
+  }
+  return best;
+}
+function spAllyAt(x, y, r){
+  let best = null, bd = r;
+  for (const q of (window.NET && window.NET.remote ? window.NET.remote : [])){
+    if (q.dead || q.x === undefined) continue;
+    const d = Math.hypot(q.x - x, q.y - 4 - y);
+    if (d < bd){ bd = d; best = q; }
+  }
+  return best;
+}
+function spArm(i){
+  const id = SP.equipped[i];
+  if (!id) return msg('NO SPELL IN SLOT ' + (6 + i));
+  if (SP.cd[id] && performance.now() < SP.cd[id]) return msg('ON COOLDOWN');
+  if (PL.mana < SPELLS[id].cost) return msg('NOT ENOUGH MANA');
+  if (id === 'midas'){ if (spCastMidas()) spSpend(id); return; }
+  SP.arm = { id, slot: i, stage: id === 'imbue' ? 'item' : 'target' };
+  msg(id === 'imbue' ? 'PRESS 1-5 TO PICK AN ITEM' : 'CLICK A TARGET (C CANCELS)');
+}
+function spCastAt(x, y){
+  const A = SP.arm; if (!A) return;
+  let ok = false;
+  if (A.id === 'bolt') ok = spCastBolt(x, y);
+  else if (A.id === 'reave') ok = spStartReave(x, y);
+  else if (A.id === 'frenzy') ok = spCastFrenzy(x, y);
+  if (ok){ spSpend(A.id); SP.arm = null; }
+}
+function spCastBolt(x, y){
+  if (SPELLS.bolt.mode === 'strike'){
+    const pts = [x, y - 220, x, y];
+    for (const e of FOES){ if (!e.dead && !e.hidden && !e.gone && Math.hypot(e.x - x, e.y - 5 - y) <= 40) damageFoe(e, 200, 4, (e.x - x) / 10, (e.y - y) / 10); }
+    SP.bolts.push({ pts, t: 0, life: .4 });
+    BLASTS.push({ x, y, t: 0, life: .4, r: 40, c: '#c8e0ff' });
+    return true;
+  }
+  const first = spNearestFoe(x, y, 140);
+  if (!first) { msg('NO TARGET'); return false; }
+  const hit = [first], pts = [P.x, P.y - 4, first.x, first.y - 5];
+  let last = first;
+  for (let k = 0; k < 4; k++){
+    const nxt = FOES.filter(e => !e.dead && !e.hidden && !e.gone && !hit.includes(e)).reduce((best, e) => {
+      const d = Math.hypot(e.x - last.x, e.y - last.y);
+      return d < 110 && (!best || d < best.d) ? { e, d } : best;
+    }, null);
+    if (!nxt) break;
+    hit.push(nxt.e); pts.push(nxt.e.x, nxt.e.y - 5); last = nxt.e;
+  }
+  for (const e of hit) damageFoe(e, 65, 0, 0, 0);
+  SP.bolts.push({ pts, t: 0, life: .35 });
+  return true;
+}
+function spStartReave(x, y){
+  const e = spNearestFoe(x, y, 40);
+  if (e){ SP.reave = { kind: 'foe', ref: e, t: 0, tick: 0 }; msg('LIFE REAVE ON ZOMBIE'); return true; }
+  const r = spAllyAt(x, y, 40);
+  if (r){ SP.reave = { kind: 'ally', to: r.id, t: 0, tick: 0 }; msg('LIFE REAVE ON ' + String(r.name || 'ALLY').toUpperCase()); return true; }
+  msg('NO TARGET'); return false;
+}
+function spEndReave(text){ SP.reave = null; if (text) msg(text); }
+function spReaveTarget(R){
+  if (R.kind === 'foe'){
+    const e = R.ref; if (!e || e.dead || e.gone) return null;
+    return { x: e.x, y: e.y - 5, hpMax: e.def.hp, ref: e };
+  }
+  const r = (window.NET && window.NET.remote ? window.NET.remote : []).find(q => q.id === R.to && !q.dead && q.x !== undefined);
+  return r ? { x: r.x, y: r.y - 4 } : null;
+}
+function spCastFrenzy(x, y){
+  if (Math.hypot(x - P.x, y - (P.y - 4)) < 20){ PL.frenzy = 5; return true; }
+  const r = spAllyAt(x, y, 40);
+  if (r){ sendFx({ kind: 'buff', to: r.id }); return true; }
+  msg('NO TARGET'); return false;
+}
+function killIds(ids){
+  NO_CREDIT = true;
+  for (const e of FOES) if (ids.includes(e.id) && !e.dead && !e.gone) damageFoe(e, 9999, 0, 0, 0);
+  NO_CREDIT = false;
+}
+function spCastMidas(){
+  const list = FOES.filter(e => !e.dead && !e.gone && !e.hidden && seenAt(e.x, e.y - 5) > .5)
+    .sort((a, b) => Math.hypot(a.x - P.x, a.y - P.y) - Math.hypot(b.x - P.x, b.y - P.y)).slice(0, 5);
+  if (!list.length){ msg('NO ENEMIES IN SIGHT'); return false; }
+  for (const e of list) SP.gold.push({ x: e.x, y: e.y, t: 0 });
+  if (authority()) killIds(list.map(e => e.id));
+  else sendFx({ kind: 'midas', ids: list.map(e => e.id) });
+  msg('MIDAS: ' + list.length + ' TURNED TO GOLD');
+  return true;
+}
+function spCastImbue(i){
+  const item = INV.hb[i];
+  if (!item){ msg('THAT SLOT IS EMPTY'); return false; }
+  PL.imbue = { item, t: 6 };
+  msg('IMBUED: ' + item.def.name.toUpperCase());
+  return true;
+}
+function goldNear(){
+  const i = SP.gold.findIndex(g => Math.hypot(g.x - P.x, g.y - (P.y - 2)) < 24);
+  if (i < 0) return false;
+  SP.gold.splice(i, 1);
+  PL.mana += 12; gainXP(15); msg('+12 MANA +15 XP');
+  return true;
+}
+function updateSpells(dt){
+  if (!started || PL.dead){ resetSpellRun(); return; }
+  PL.frenzy = Math.max(0, (PL.frenzy || 0) - dt);
+  if (PL.imbue){ PL.imbue.t -= dt; if (PL.imbue.t <= 0) PL.imbue = null; }
+  for (let i = SP.bolts.length - 1; i >= 0; i--){ SP.bolts[i].t += dt; if (SP.bolts[i].t >= SP.bolts[i].life) SP.bolts.splice(i, 1); }
+  const R = SP.reave;
+  if (R){
+    const tgt = spReaveTarget(R);
+    if (!tgt) spEndReave('LIFE REAVE ENDED');
+    else if (Math.hypot(tgt.x - P.x, tgt.y - (P.y - 4)) > 220) spEndReave('LIFE REAVE BROKEN: TOO FAR');
+    else {
+      R.t += dt; R.tick += dt;
+      if (R.tick >= 1){
+        R.tick -= 1;
+        if (R.kind === 'foe'){ const stolen = tgt.hpMax * .10; damageFoe(tgt.ref, stolen, 0, 0, 0); PL.hp = Math.min(PL.max, PL.hp + stolen); }
+        else { PL.hp = Math.max(0, PL.hp - PL.max * .075); sendFx({ kind: 'hp', to: R.to, amt: 7.5 }); }
+      }
+      if (R.t >= 5) spEndReave('LIFE REAVE ENDED');
+    }
+  }
+  if (!SP.spBarT || performance.now() - SP.spBarT > 100){ SP.spBarT = performance.now(); renderSpellBar(); }
+}
+function resetSpellRun(){ SP.arm = null; SP.reave = null; SP.gold = []; SP.bolts = []; SP.cd = {}; PL.frenzy = 0; PL.imbue = null; }
+function renderSpellBar(){
+  SPELLBAR.innerHTML = [0, 1, 2].map(i => {
+    const id = SP.equipped[i], left = id && SP.cd[id] ? Math.max(0, (SP.cd[id] - performance.now()) / 1000) : 0;
+    const armed = SP.arm && SP.arm.slot === i;
+    return `<div style="position:relative;width:76px;height:40px;background:${armed ? '#4a3a10' : '#120a0a'};border:1px solid ${armed ? '#e0c060' : '#7a2a2a'};color:#e8d8d8;padding:3px;box-sizing:border-box;">`
+      + `<div style="opacity:.6">${6 + i}</div><div>${id ? SPELLS[id].name : '-'}</div>`
+      + (left > 0 ? `<div style="position:absolute;right:3px;bottom:2px;color:#ffd0a0">${left.toFixed(1)}</div>` : '') + '</div>';
+  }).join('');
+}
+function equipSpell(id){
+  if (!SP.unlocked[id]) return msg('UNLOCK IT FIRST');
+  if (SP.equipped.includes(id)) return;
+  const idx = SP.equipped.indexOf(null);
+  if (idx < 0) return msg('3 SPELLS ARE ALREADY EQUIPPED');
+  SP.equipped[idx] = id;
+}
+function unlockSpell(id){
+  if (SP.unlocked[id]) return;
+  if (PL.mana < 50) return msg('NEED 50 MANA TO UNLOCK');
+  PL.mana -= 50; SP.unlocked[id] = true; msg('UNLOCKED ' + SPELLS[id].name.toUpperCase());
+}
+function updateAttrHUD(){
+  if (typeof refreshHud === 'function') refreshHud();
+}
+function lowerAttr(a){
+  if (PLAYER.attrs[a] <= 5) return msg('CAN\'T LOWER ' + a + ' BELOW 5');
+  PLAYER.attrs[a]--; SP.attPts++; updateAttrHUD();
+}
+function raiseAttr(a){
+  if (SP.attPts > 0){ SP.attPts--; PLAYER.attrs[a]++; updateAttrHUD(); return; }
+  const cost = 30 * (SP.buys + 1);
+  if (PL.mana < cost) return msg('NEED ' + cost + ' MANA OR AN ATT POINT');
+  PL.mana -= cost; SP.buys++; PLAYER.attrs[a]++; updateAttrHUD();
+}
+function renderBook(){
+  const left = SPELL_ORDER.map(id => {
+    const on = SP.unlocked[id], eq = SP.equipped.indexOf(id);
+    return `<div data-a="sel" data-v="${id}" style="padding:5px 6px;margin:3px 0;cursor:pointer;border-bottom:1px dotted #8a6a4a;${SP.sel === id ? 'background:#e8d4a0;font-weight:bold;' : ''}">`
+      + `${SPELLS[id].name}<span style="float:right">${on ? (eq >= 0 ? '[' + (6 + eq) + ']' : 'unlocked') : 'locked'}</span></div>`;
+  }).join('');
+  const sp = SPELLS[SP.sel], on = SP.unlocked[SP.sel], eq = SP.equipped.indexOf(SP.sel);
+  let btns = '';
+  if (!on) btns += `<button data-a="unlock" style="${BTN}">UNLOCK: 50 MANA</button>`;
+  else if (eq < 0) btns += `<button data-a="equip" style="${BTN}">EQUIP (ENTER)</button>`;
+  else btns += `<button data-a="unequip" style="${BTN}">UNEQUIP</button>`;
+  if (SP.sel === 'bolt') btns += `<button data-a="mode" style="${BTN}">MODE: ${SPELLS.bolt.mode.toUpperCase()}</button>`;
+  const rows = ['STR', 'AGI', 'INT'].map(a => `<div style="display:flex;justify-content:space-between;align-items:center;margin:3px 0"><span>${a} ${PLAYER.attrs[a]}</span>`
+    + `<span><button data-a="lower" data-v="${a}" style="${BTN}">-</button><button data-a="raise" data-v="${a}" style="${BTN}">+</button></span></div>`).join('');
+  const right = `<div style="font-size:13px;font-weight:bold">${sp.name} · ${sp.cost} mana · ${sp.cd}s</div>`
+    + `<div style="margin:6px 0 10px;line-height:1.35">${sp.desc}</div>${btns}`
+    + `<div style="margin-top:12px;border-top:1px solid #8a6a4a;padding-top:8px">ATT POINTS: ${SP.attPts}</div>${rows}`
+    + `<div style="margin-top:8px;opacity:.7;line-height:1.3">Lowering gives 1 ATT point (not below 5). + spends ATT, or mana: ${30 * (SP.buys + 1)} now.</div>`;
+  BOOK_EL.innerHTML = `<div style="display:flex;height:100%;box-sizing:border-box;"><div style="flex:1;padding:14px 16px 14px 14px;overflow:auto">${left}</div>`
+    + `<div style="flex:1;padding:14px 14px 14px 16px;overflow:auto">${right}</div></div>`;
+  BOOK_EL.querySelectorAll('[data-a]').forEach(el => el.onclick = () => {
+    const a = el.dataset.a, v = el.dataset.v;
+    if (a === 'sel') SP.sel = v;
+    else if (a === 'unlock') unlockSpell(SP.sel);
+    else if (a === 'equip') equipSpell(SP.sel);
+    else if (a === 'unequip'){ const i = SP.equipped.indexOf(SP.sel); if (i >= 0) SP.equipped[i] = null; }
+    else if (a === 'mode') SPELLS.bolt.mode = SPELLS.bolt.mode === 'chain' ? 'strike' : 'chain';
+    else if (a === 'lower') lowerAttr(v);
+    else if (a === 'raise') raiseAttr(v);
+    renderBook();
+  });
+}
+function toggleBook(){
+  BOOK_OPEN = !BOOK_OPEN;
+  BOOK_EL.style.display = BOOK_OPEN ? 'block' : 'none';
+  if (BOOK_OPEN){ updateAttrHUD(); renderBook(); }
+}
+function drawSpells(cx, cy){
+  const now = performance.now();
+  ctx.save();
+  for (const b of SP.bolts){
+    const a = Math.max(0, 1 - b.t / b.life);
+    ctx.globalAlpha = a; ctx.lineWidth = b.pts.length > 4 ? 2 : 1; ctx.strokeStyle = '#bfe6ff';
+    ctx.beginPath();
+    for (let i = 0; i < b.pts.length; i += 2){
+      const x = b.pts[i] - cx + (i && i < b.pts.length - 2 ? (Math.random() - .5) * 6 : 0), y = b.pts[i + 1] - cy + (i && i < b.pts.length - 2 ? (Math.random() - .5) * 6 : 0);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+  if (SP.reave){
+    const tgt = spReaveTarget(SP.reave);
+    if (tgt){
+      ctx.globalAlpha = .7; ctx.strokeStyle = SP.reave.kind === 'foe' ? '#c060ff' : '#60ff90'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(P.x - cx, P.y - 4 - cy); ctx.lineTo(tgt.x - cx, tgt.y - cy); ctx.stroke();
+    }
+  }
+  for (const g of SP.gold){
+    const x = Math.round(g.x - cx), y = Math.round(g.y - cy), sh = (Math.sin(now / 150 + g.x) + 1) * .5;
+    ctx.globalAlpha = 1; ctx.fillStyle = '#b8862a'; ctx.fillRect(x - 4, y - 3, 8, 6);
+    ctx.fillStyle = sh > .5 ? '#ffe27a' : '#f2c230'; ctx.fillRect(x - 3, y - 2, 6, 3);
+  }
+  if (PL.frenzy > 0){
+    ctx.globalAlpha = .35 + .15 * Math.sin(now / 120); ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(P.x - cx, P.y - 4 - cy, 14, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+addEventListener('keydown', e => {                       // the book and the spell keys
+  const k = e.key.toLowerCase();
+  if (CHAT_OPEN) return;
+  if (BOOK_OPEN){
+    e.stopImmediatePropagation();
+    if (k === 'escape' || k === 'p'){ toggleBook(); return; }
+    if (k === 'arrowdown' || k === 'arrowup'){
+      e.preventDefault();
+      const i = SPELL_ORDER.indexOf(SP.sel);
+      SP.sel = SPELL_ORDER[(i + (k === 'arrowdown' ? 1 : -1) + SPELL_ORDER.length) % SPELL_ORDER.length];
+      renderBook(); return;
+    }
+    if (k === 'enter'){ equipSpell(SP.sel); renderBook(); }
+    return;
+  }
+  if (!started || INV.open) return;
+  if (k === 'p'){ e.stopImmediatePropagation(); if (!ownsBook()) msg('YOU NEED A SPELL BOOK'); else toggleBook(); return; }
+  if (k === '6' || k === '7' || k === '8'){ e.stopImmediatePropagation(); spArm(+k - 6); return; }
+  if (k === 'c'){
+    if (SP.arm){ SP.arm = null; msg('CANCELED'); }
+    else if (SP.reave) spEndReave('LIFE REAVE CANCELED');
+    return;
+  }
+  if (SP.arm && SP.arm.stage === 'item' && '12345'.includes(k)){
+    e.stopImmediatePropagation();
+    if (spCastImbue(+k - 1)){ spSpend('imbue'); SP.arm = null; }
+  }
+}, true);
+
 /* ---------- main loop ---------- */
 const tEl = document.getElementById('timer'), zEl = document.getElementById('zone');
 const cam = { x: 0, y: 0 }, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let last = performance.now(), tl = 171, tTxt = '';
-function frame(now){
-  const dt0 = Math.min(.05, (now - last) / 1000); last = now; const dt = (INV.open || PAUSE_ON || (bowMenuOpen && !onlineNow())) ? 0 : dt0;
+function frameBody(now){
+  const dt0 = Math.max(0, Math.min(.05, (now - last) / 1000)) || 0; last = now; const dt = (INV.open || PAUSE_ON || ((bowMenuOpen || BOOK_OPEN) && !onlineNow())) ? 0 : dt0;
   const h = k => started && !INV.open && !PL.dead && held.has(k);
   let ix = (h('d') || h('arrowright')) - (h('a') || h('arrowleft'));
   let iy = (h('s') || h('arrowdown')) - (h('w') || h('arrowup'));
@@ -3251,9 +3736,9 @@ function frame(now){
   P.sprinting = !!(held.has('shift') && (ix || iy) && !crouch && !walkSlow);
   P.crouching = crouch; P.walking = walkSlow;
   P.noiseMul = crouch ? .25 : walkSlow ? .5 : 1;                   // crouch: 75% less noise, walk: 50% less
-  const sp = (SPD + (P.sprinting ? SPRINT : 0)) * moveMul() * (crouch ? .5 : walkSlow ? .67 : 1);   // crouch: 50% slower, walk: 33% slower
+  const sp = (SPD + (P.sprinting ? SPRINT : 0)) * moveMul() * (crouch ? .5 : walkSlow ? .67 : 1) * (agiOn() ? 1.175 : 1) * (PL.frenzy > 0 ? 1.25 : 1);   // crouch: 50% slower, walk: 33% slower
   move(ix * sp * dt, iy * sp * dt);
-  updateAttack(dt); updateDummy(dt); updateGun(dt); updateFoes(dt); netTick(dt); audioTick(dt); updateProj(dt); updateSpears(dt); updateFlood(dt); updateGadgets(dt); updateKatana(dt); updateVisuals(dt); updateBow(dt); updateVotes(dt); updateHelis(dt);
+  updateAttack(dt); updateDummy(dt); updateGun(dt); updateFoes(dt); netTick(dt); audioTick(dt); updateProj(dt); updateSpears(dt); updateFlood(dt); updateGadgets(dt); updateKatana(dt); updateVisuals(dt); updateBow(dt); updateVotes(dt); updateHelis(dt); updateMagic(dt); updateSpells(dt);
 
   const F = focusPoint();
   cam.x += (F.x - VW / 2 - cam.x) * Math.min(1, dt * 8);
@@ -3300,6 +3785,7 @@ function frame(now){
   drawGadgets(cx, cy);
   drawZones(cx, cy);
   drawCrates(cx, cy);
+  drawSpells(cx, cy);
   drawBowProj(cx, cy);
   drawParts(cx, cy);
   drawMotes();
@@ -3311,6 +3797,9 @@ function frame(now){
   tEl.style.display = vis(233 - P.x, 62 - P.y, P.face) > .5 ? '' : 'none';
   zEl.style.left = (331 - cx) * SX + 'px'; zEl.style.top = (72 - cy) * SY + 'px';
   zEl.style.display = vis(331 - P.x, 89 - P.y, P.face) > .5 ? '' : 'none';
+}
+function frame(now){
+  try { frameBody(now); } catch (err) { if (!frame.warned){ frame.warned = true; console.error('R0UG3 frame error:', err); } }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
