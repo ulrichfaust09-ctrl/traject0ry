@@ -621,8 +621,15 @@ const CTRL_PANEL = { x: 584, y: 196 };                  // the dam's control pan
 const STORE = { x: 780, y: 560, w: 180, h: 140, spawned: false, cx: 870, cy: 630 };
 const DAM = { open: false, flooded: false, t: 0 };
 const SMOKE = [];
+const BUILDS = [];
+function pointInBox(b, x, y){
+  const a = (b.rot || 0) * Math.PI / 180, dx = x - b.x, dy = y - b.y;
+  const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.abs(lx) <= b.w / 2 && Math.abs(ly) <= b.h / 2;
+}
+function buildAt(x, y){ for (const b of BUILDS) if (b.kind !== 'barbed' && pointInBox(b, x, y)) return true; return false; }
 const CS = 160, CHUNKS = new Map(), TAKEN = new Set();
-const LOOT_KINDS = ['bat', 'glock', 'ammo', 'bandage', 'pan', 'boomerang', 'ring', 'spear', 'medkit', 'shotgun', 'shells', 'flare', 'horn', 'grenade', 'molly', 'katana', 'bow', 'arrow_basic', 'arrow_blue', 'arrow_poison', 'tool_alert', 'tool_pierce', 'tool_trap', 'tool_shatter', 'tool_mist', 'tool_smoke', 'tool_burn', 'tool_split', 'spellbook', 'rifle_ammo', 'heavy_ammo', 'ct', 'cm', 'pasta', 'potato', 'seasoning', 'rice', 'salt', 'apple', 'water', 'milk', 'cola', 'crackers', 'chips', 'banana', 'cookies', 'chocolate'];
+const LOOT_KINDS = ['bat', 'glock', 'ammo', 'bandage', 'pan', 'boomerang', 'ring', 'spear', 'medkit', 'shotgun', 'shells', 'flare', 'horn', 'grenade', 'molly', 'katana', 'bow', 'arrow_basic', 'arrow_blue', 'arrow_poison', 'tool_alert', 'tool_pierce', 'tool_trap', 'tool_shatter', 'tool_mist', 'tool_smoke', 'tool_burn', 'tool_split', 'spellbook', 'rifle_ammo', 'heavy_ammo', 'egg', 'bread', 'onion', 'carrot', 'flour', 'sugar', 'ct', 'cm', 'pasta', 'potato', 'seasoning', 'rice', 'salt', 'apple', 'water', 'milk', 'cola', 'crackers', 'chips', 'banana', 'cookies', 'chocolate'];
 const chunkKey = (ix, iy) => ix + ',' + iy;
 function hsh(a, b, c){                                 // deterministic 0..1 from coordinates, so every player builds the same world
   let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2147483647)) | 0;
@@ -637,6 +644,7 @@ function mvAt(x, y){
   const ix = Math.floor(x), iy = Math.floor(y);
   if (ix < 0 || iy < 0 || ix >= WW || iy >= WH) return 1;          // the edge of the map
   if (MV[iy * WW + ix]) return 1;
+  if (buildAt(x, y)) return 1;
   if (DAM.flooded && ix >= BRIDGE[0] && ix < BRIDGE[1] && iy >= RIVER[0] && iy < RIVER[1]) return 1;   // the bridge is gone
   const c = chunkAt(ix, iy);
   return c ? c.mv[(iy - c.y0) * CS + (ix - c.x0)] : 0;
@@ -645,6 +653,7 @@ function occAt(x, y){
   const ix = Math.floor(x), iy = Math.floor(y);
   if (ix < 0 || iy < 0 || ix >= WW || iy >= WH) return 1;
   if (occ[iy * WW + ix]) return 1;
+  if (buildAt(x, y)) return 1;
   for (const z of SMOKE) if (Math.hypot(x - z.x, y - z.y) < 70) return 1;
   const c = chunkAt(ix, iy);
   return c ? c.occ[(iy - c.y0) * CS + (ix - c.x0)] : 0;
@@ -771,6 +780,7 @@ const moveMul = () => (KAT.on ? 0 : ATK.holding && !katanaFull() ? .2 : 1) * (PL
 
 addEventListener('mousedown', e => {
   if (bowMenuOpen || GUI_OPEN || PAUSE_ON || CHAT_OPEN || BOOK_OPEN || COOK_OPEN) return;
+  if (buildClick()) return;
   if (SP.arm && SP.arm.stage === 'target'){ spCastAt(Math.round(cam.x) + ATK.mx, Math.round(cam.y) + ATK.my); return; }
   if (!started || PL.dead || e.button !== 0) return;
   if (INV.open){ invClick(e); return; }
@@ -957,6 +967,21 @@ const DEF = {
   seasoning: { id: 'seasoning', name: 'Seasoning', shape: [[0,0]], color: '#d84a2a', short: 'SEA', type: 'ingredient', start: 6 },
   rice: { id: 'rice', name: 'Rice', shape: [[0,0]], color: '#f0f0e8', short: 'RIC', type: 'ingredient', start: 1 },
   salt: { id: 'salt', name: 'Salt', shape: [[0,0]], color: '#e8e8f8', short: 'SAL', type: 'ingredient', start: 1 },
+  egg: { id: 'egg', name: 'Egg', shape: [[0,0]], color: '#f4f0e0', short: 'EGG', type: 'ingredient' },
+  bread: { id: 'bread', name: 'Bread', shape: [[0,0]], color: '#c8904a', short: 'BRE', type: 'ingredient' },
+  onion: { id: 'onion', name: 'Onion', shape: [[0,0]], color: '#b080c0', short: 'ONI', type: 'ingredient' },
+  carrot: { id: 'carrot', name: 'Carrot', shape: [[0,0]], color: '#e07a2a', short: 'CAR', type: 'ingredient' },
+  flour: { id: 'flour', name: 'Flour', shape: [[0,0]], color: '#f0ece0', short: 'FLO', type: 'ingredient' },
+  sugar: { id: 'sugar', name: 'Sugar', shape: [[0,0]], color: '#f8f8ff', short: 'SUG', type: 'ingredient' },
+  fried_eggs: { id: 'fried_eggs', name: 'Fried Eggs', shape: [[0,0]], color: '#f4f0d8', short: 'FRI', type: 'food', food: 16, thirst: 0 },
+  toast: { id: 'toast', name: 'Toast', shape: [[0,0]], color: '#e0b060', short: 'TOA', type: 'food', food: 12, thirst: 0 },
+  veg_stew: { id: 'veg_stew', name: 'Veg Stew', shape: [[0,0]], color: '#c86a2a', short: 'VEG', type: 'food', food: 32, thirst: 8 },
+  pancakes: { id: 'pancakes', name: 'Pancakes', shape: [[0,0]], color: '#d8a860', short: 'PAN', type: 'food', food: 22, thirst: 0 },
+  roast_veg: { id: 'roast_veg', name: 'Roast Veg', shape: [[0,0]], color: '#e07a2a', short: 'ROA', type: 'food', food: 18, thirst: 0 },
+  bp_wood: { id: 'bp_wood', name: 'Blueprint: Wood Wall', shape: [[0,0]], color: '#e8e0c0', short: 'BPW', type: 'blueprint' },
+  bp_steel: { id: 'bp_steel', name: 'Blueprint: Steel Wall', shape: [[0,0]], color: '#e8e0c0', short: 'BPS', type: 'blueprint' },
+  bp_barbed: { id: 'bp_barbed', name: 'Blueprint: Barbed Wire', shape: [[0,0]], color: '#e8e0c0', short: 'BPB', type: 'blueprint' },
+  bp_sentry: { id: 'bp_sentry', name: 'Blueprint: Sentry', shape: [[0,0]], color: '#e8e0c0', short: 'BPT', type: 'blueprint' },
   cookbundle: { id: 'cookbundle', name: 'Pot, Wood & Lighter', shape: [[0,0],[1,0]], color: '#3a3a3a', short: 'POT', type: 'bundle' },
   spaghetti: { id: 'spaghetti', name: 'Spaghetti', shape: [[0,0]], color: '#e8c040', short: 'SPA', type: 'food', food: 30, thirst: 5 },
   cooked_rice: { id: 'cooked_rice', name: 'Cooked Rice', shape: [[0,0]], color: '#f4f0d8', short: 'COO', type: 'food', food: 14, thirst: 0 },
@@ -991,11 +1016,11 @@ function spawnItems(n){
   for (let k = 0, tries = 0; k < n && tries < 4000; tries++){
     const x = 8 + Math.random() * (WW - 16), y = 8 + Math.random() * (WH - 16);
     if (blockedAt(x, y, 2, 2)) continue;
-    const kinds = LOOT_KINDS, it = mkItem(DEF[kinds[Math.floor(Math.random() * kinds.length)]]);
+    const kinds = lootPool(), it = mkItem(DEF[kinds[Math.floor(Math.random() * kinds.length)]]);
     it.x = x; it.y = y; LOOSE.push(it); k++;
   }
 }
-spawnItems(8);   // placeholder count until item spawning is designed
+
 
 function openInv(half){ INV.open = true; ATK.holding = false; const el = document.getElementById('inv'); el.classList.add('on'); el.classList.toggle('half', half); renderInv(); }
 function closeInv(){ if (carry){ dropAt(carry); carry = null; } INV.open = false; document.getElementById('inv').classList.remove('on'); renderInv(); }
@@ -2181,7 +2206,7 @@ function useMedkit(it){
   renderHB();
 }
 const HEALED = new Set();
-addEventListener('net-world', e => { const d = e.detail || {}; if (d.food !== undefined) FOOD_ON = !!d.food; if (d.damOpen !== undefined && d.damOpen !== DAM.open) setDam(d.damOpen); else if (d.dam && !DAM.open) startFlood(); });
+addEventListener('net-world', e => { const d = e.detail || {}; if (d.food !== undefined && !!d.food !== FOOD_ON){ FOOD_ON = !!d.food; CHUNKS.clear(); STORE_LOOT = null; } if (d.damOpen !== undefined && d.damOpen !== DAM.open) setDam(d.damOpen); else if (d.dam && !DAM.open) startFlood(); });
 addEventListener('net-heals', e => {
   const me = window.NET && window.NET.user ? window.NET.user.uid : null;
   for (const [key, h] of Object.entries(e.detail || {})){
@@ -2505,7 +2530,7 @@ function storeLoot(){                                   // loot on the aisles in
   if (STORE_LOOT) return STORE_LOOT;
   STORE_LOOT = [];
   for (let i = 0; i < 15; i++){
-    const it = mkItem(DEF[LOOT_KINDS[Math.floor(lhsh(i, 99, 7) * LOOT_KINDS.length)]]);
+    const sp = lootPool(), it = mkItem(DEF[sp[Math.floor(lhsh(i, 99, 7) * sp.length)]]);
     it.x = 814 + (i % 5) * 28; it.y = 600 + Math.floor(i / 5) * 30; it.nid = 'st' + RUN_SEED + '_' + i; it.gen = true;
     STORE_LOOT.push(it);
   }
@@ -2687,11 +2712,15 @@ addEventListener('net-acts', e => {                     // effects other players
     else if (a.kind === 'vote_result') applyResult(a);
     else if (a.kind === 'pause_resume'){ if (host && PAUSE_ON){ PAUSE_SET.add(a.by); checkResume(); } }
     else if (a.kind === 'unpause'){ PAUSE_ON = false; msg('GAME RESUMED'); }
-    else if (a.kind === 'seed') setRunSeed(a.seed);
+    else if (a.kind === 'seed') setRunSeed(a.seed, a.mult);
     else if (a.kind === 'hp'){ if (a.to === myUid()) PL.hp = Math.min(PL.max, PL.hp + a.amt); }
     else if (a.kind === 'buff'){ if (a.to === myUid()){ if (a.what === 'dmg') PL.dmgBuff = 8; else PL.frenzy = 5; } }
     else if (a.kind === 'barrier') BARRIERS.push({ to: a.to, x: a.x, y: a.y, hp: 100, t: 0, life: 15 });
     else if (a.kind === 'station') COOK_STATIONS.push({ x: a.x, y: a.y, job: null, t: 0, remote: true });
+    else if (a.kind === 'build') addBuild(a.b);
+    else if (a.kind === 'wallhp'){ const b = BUILDS.find(q => q.id === a.id); if (b){ b.hp = a.hp; if (a.hp <= 0) removeBuild(b, false); } }
+    else if (a.kind === 'bsnap'){ if (!host) reconcileBuilds(a.list); }
+    else if (a.kind === 'scmd'){ if (host) applySentryCmd(a); }
     else if (a.kind === 'swap'){
       if (a.to === myUid()){
         PL.hp = a.pct * PL.max;
@@ -3179,6 +3208,16 @@ const DESC = {
   rice: 'Rice. A cooking ingredient.',
   salt: 'Salt. Add it to a recipe for +5 FB and -2 TB.',
   cookbundle: 'A pot, wood and a lighter. Equip it and press F where you stand to build a pot hanging over the wood. Press Enter near the pot to cook.',
+  egg: 'Egg. A cooking ingredient.',
+  bread: 'Bread. A cooking ingredient.',
+  onion: 'Onion. A cooking ingredient.',
+  carrot: 'Carrot. A cooking ingredient.',
+  flour: 'Flour. A cooking ingredient.',
+  sugar: 'Sugar. A cooking ingredient.',
+  bp_wood: 'Blueprint. Equip it, then place a wood wall: 1000 HP, zombies hit it for 50. R rotates 90 degrees, Shift+R rotates 15.',
+  bp_steel: 'Blueprint. Equip it, then place a thinner steel wall: 2000 HP, zombies hit it for 25.',
+  bp_barbed: 'Blueprint. Barbed wire that cannot be destroyed. It lasts 35 waves and hurts zombies that stand on it, 25 every half second.',
+  bp_sentry: 'Blueprint. Place a sentry, load it with rifle ammo, and it shoots the closest zombie with an M4. Click it to set an area.',
   spellbook: 'Spell book. Holds your magic: zombie kills fill your XP bar, J converts XP into mana, P opens the spell book.',
   tool_split: 'Split. Breaks into 32 shards at the target, 10 damage each.'
 };
@@ -3419,15 +3458,17 @@ function drawFoe(e, cx, cy){
 let RUN_SEED = Math.floor(Math.random() * 1e9), HELI_SEQ = 0, NODE_LOOT_LAST = null;
 const HELIS = [], CRATES = [];
 const lhsh = (a, b, c) => hsh(a + RUN_SEED * 131, b + RUN_SEED * 17, c + 500);
-function setRunSeed(sd){
-  RUN_SEED = sd; CHUNKS.clear(); STORE_LOOT = null; TAKEN.clear(); HELIS.length = 0; CRATES.length = 0;
+function setRunSeed(sd, mult){
+  FOOD_MULT = Math.max(1, (mult | 0) || 1);
+  RUN_SEED = sd; BUILDS.length = 0; CHUNKS.clear(); STORE_LOOT = null; TAKEN.clear(); HELIS.length = 0; CRATES.length = 0;
   if (typeof refreshLoot === 'function') refreshLoot(onlineNow() ? (NODE_LOOT_LAST || {}) : undefined);
 }
 function newRunSeed(){
   const sd = Math.floor(Math.random() * 1e9);
   if (onlineNow() && window.NET.isHost) window.NET.setLoot({}).catch(() => {});   // the old run's loot goes
-  setRunSeed(sd);
-  if (onlineNow()) sendFx({ kind: 'seed', seed: sd });
+  const mult = 1 + (onlineNow() ? (window.NET.remote || []).filter(r => !r.dead).length : 0);
+  setRunSeed(sd, mult);
+  if (onlineNow()) sendFx({ kind: 'seed', seed: sd, mult });
 }
 function heliDrop(){
   const id = 'h' + (++HELI_SEQ) + Math.random().toString(36).slice(2, 5);
@@ -3445,12 +3486,13 @@ function heliDrop(){
     }
     const a = gunKinds[Math.floor(Math.random() * gunKinds.length)];
     const b = armKeys[Math.floor(Math.random() * armKeys.length)];
-    const pool = LOOT_KINDS.filter(q => q !== a && q !== b && q !== 'ammo' && q !== 'shells' && q !== 'medkit' && !ARROW[q] && !TOOLS[q]);
+    const pool = lootPool().filter(q => q !== a && q !== b && q !== 'ammo' && q !== 'shells' && q !== 'medkit' && !ARROW[q] && !TOOLS[q]);
     const gr = Math.random();
     const c = gr < .15 ? (Math.random() < .5 ? 'm4' : Math.random() < .7 ? 'ak' : 'negev') : pool[Math.floor(Math.random() * pool.length)];
     drops.push({ cid: id + '_' + k, x, y, t: 1.2 + k * 1.2, items: [a, b, c, 'medkit'] });
   }
-  if (Math.random() < .25) drops[Math.floor(Math.random() * drops.length)].items.push('cookbundle');   // a quarter of the time: a pot kit
+  if (Math.random() < .25) drops[Math.floor(Math.random() * drops.length)].items.push('cookbundle');
+  for (const d of drops) if (Math.random() < .10) d.items.push(BP_IDS[Math.floor(Math.random() * BP_IDS.length)]);   // a quarter of the time: a pot kit
   const h = { kind: 'heli', id, from, to, drops };
   startHeli(h); sendFx(h);
 }
@@ -3592,7 +3634,7 @@ const SPELLS = {
 const SPELL_ORDER = ['bolt', 'reave', 'frenzy', 'midas', 'imbue', 'mcreate', 'barrier', 'annihilate', 'minflux', 'dmginf', 'overload', 'nails', 'spellinf', 'lifeswap', 'meteor', 'ghost', 'emp', 'deaf', 'attr'];
 const SP = { unlocked: { attr: true }, equipped: [null, null, null], cd: {}, arm: null, reave: null, gold: [], bolts: [], sel: 'bolt', attPts: 0, buys: 0 };
 const BOOK_EL = document.createElement('div');
-BOOK_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:680px;height:420px;background:#d9c28e;border:4px solid #5a3a1a;border-radius:10px;display:none;z-index:68;font:12px Georgia,serif;color:#2a1a10;box-shadow:0 10px 30px rgba(0,0,0,.75);overflow:hidden;';
+BOOK_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:680px;height:420px;background:#d9c28e;border:4px solid #3a2010;box-shadow:0 0 0 4px #120a0a,10px 10px 0 4px #000;display:none;z-index:68;font:12px monospace;color:#2a1a10;overflow:hidden;image-rendering:pixelated;';
 document.body.appendChild(BOOK_EL);
 const SPELLBAR = document.createElement('div');
 SPELLBAR.style.cssText = 'position:fixed;left:50%;bottom:92px;transform:translateX(-50%);display:flex;gap:6px;z-index:31;pointer-events:none;font:11px monospace;';
@@ -3883,7 +3925,7 @@ function applyKill(){
   gainXP(intOn() ? 17.5 : 12.5);
   if (PL.imbue && PL.imbue.t > 0 && activeItem() === PL.imbue.item) PL.mana += 5;
 }
-const CONSUMABLE = new Set(['bandage', 'medkit', 'grenade', 'molly', 'ct', 'cm', 'pasta', 'potato', 'seasoning', 'rice', 'salt', 'spaghetti', 'cooked_rice', 'baked_potato', 'soup', 'mashed_potato', 'meats_potatoes', 'apple', 'water', 'milk', 'cola', 'crackers', 'chips', 'banana', 'cookies', 'chocolate']);   // these stack; everything else is one per slot
+const CONSUMABLE = new Set(['bandage', 'medkit', 'grenade', 'molly', 'egg', 'bread', 'onion', 'carrot', 'flour', 'sugar', 'fried_eggs', 'toast', 'veg_stew', 'pancakes', 'roast_veg', 'ct', 'cm', 'pasta', 'potato', 'seasoning', 'rice', 'salt', 'spaghetti', 'cooked_rice', 'baked_potato', 'soup', 'mashed_potato', 'meats_potatoes', 'apple', 'water', 'milk', 'cola', 'crackers', 'chips', 'banana', 'cookies', 'chocolate']);   // these stack; everything else is one per slot
 const STACK_MAX = 10;
 function consumeOne(it){
   it.qty = (it.qty || 1) - 1;
@@ -3949,30 +3991,32 @@ function lootKind(r, roll){                                // guns are rare: the
   if (roll < .005) return 'negev';
   if (roll < .02) return 'ak';
   if (roll < .05) return 'm4';
-  return LOOT_KINDS[Math.floor(r * LOOT_KINDS.length)];
+  if (roll < .15) return BP_IDS[Math.floor(roll * 1000) % BP_IDS.length];   // a tenth of the loot is a blueprint
+  const pool = lootPool(); return pool[Math.floor(r * pool.length)];
 }
 
 /* ---------- the new spells: barriers, nails, overloads, the amplifiers ---------- */
 const BARRIERS = [], NAILS = [], OVERLOADS = [];
 const bkStyle = document.createElement('style');
 bkStyle.textContent = `
-  .bk-book{display:flex;height:100%;box-sizing:border-box;background:linear-gradient(90deg,#efe2bb 0,#efe2bb 48%,#5a3a1a 48%,#5a3a1a 52%,#efe2bb 52%,#efe2bb 100%);}
-  .bk-pg{flex:1;padding:14px 16px;overflow:auto;box-sizing:border-box;}
-  .bk-r{background:linear-gradient(90deg,rgba(90,58,26,.12),rgba(90,58,26,0));}
-  .bk-hd{font:bold 13px Georgia,serif;letter-spacing:3px;color:#5a3a1a;border-bottom:1px solid #b08a4a;padding-bottom:6px;margin-bottom:8px;}
-  .bk-row{display:flex;align-items:center;padding:6px 6px;margin:2px 0;cursor:pointer;border-radius:4px;border-bottom:1px dotted #b08a4a;}
-  .bk-row:hover{background:rgba(176,138,74,.18);}
-  .bk-sel{background:#e6c77a !important;box-shadow:inset 0 0 0 1px #b08a3a;}
-  .bk-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:4px;color:#fff;font:bold 12px Georgia,serif;margin-right:8px;box-shadow:0 1px 2px rgba(0,0,0,.4);}
-  .bk-nm{flex:1;font-size:13px;}
-  .bk-tag{font-size:10px;letter-spacing:1px;color:#6a4a2a;}
-  .bk-btn{cursor:pointer;background:#f4e6c0;border:1px solid #7a5a2a;color:#2a1a10;font:12px Georgia,serif;padding:4px 10px;margin:4px 4px 4px 0;border-radius:3px;}
+  .bk-book{display:flex;height:100%;box-sizing:border-box;background:#d9c28e;image-rendering:pixelated;}
+  .bk-pg{flex:1;padding:12px 14px;overflow:auto;box-sizing:border-box;}
+  .bk-r{background:#cdb27a;border-left:4px solid #3a2010;}
+  .bk-hd{font:bold 12px monospace;letter-spacing:2px;color:#3a2010;background:#b89a5a;padding:5px 6px;margin-bottom:8px;box-shadow:inset -2px -2px 0 #7a5a2a,inset 2px 2px 0 #e8d4a0;}
+  .bk-row{display:flex;align-items:center;padding:5px 6px;margin:3px 0;cursor:pointer;background:#e8d4a0;box-shadow:inset -2px -2px 0 #b08a4a,inset 2px 2px 0 #f4e6c0;}
+  .bk-row:hover{background:#f4e6c0;}
+  .bk-sel{background:#e0a040 !important;box-shadow:inset -2px -2px 0 #8a5a10,inset 2px 2px 0 #ffd080 !important;}
+  .bk-ico{display:inline-block;width:20px;height:20px;margin-right:8px;color:#fff;font:bold 11px monospace;text-align:center;line-height:20px;box-shadow:inset -2px -2px 0 rgba(0,0,0,.45),inset 2px 2px 0 rgba(255,255,255,.35);}
+  .bk-nm{flex:1;font:12px monospace;color:#2a1a10;}
+  .bk-tag{font:10px monospace;color:#5a3a1a;}
+  .bk-btn{cursor:pointer;background:#e8d4a0;border:0;color:#2a1a10;font:12px monospace;padding:5px 9px;margin:4px 4px 4px 0;box-shadow:inset -2px -2px 0 #8a6a3a,inset 2px 2px 0 #fff4d2;}
   .bk-btn:hover{background:#fff4d2;}
-  .bk-cost{font-size:11px;color:#6a4a2a;margin-bottom:6px;letter-spacing:1px;}
-  .bk-desc{line-height:1.45;margin-bottom:12px;font-size:13px;}
-  .bk-att{font:bold 12px Georgia,serif;color:#5a3a1a;margin-bottom:8px;}
-  .bk-attr{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px dotted #b08a4a;}
-  .bk-note{margin-top:10px;font-size:11px;color:#6a4a2a;line-height:1.35;}
+  .bk-btn:active{box-shadow:inset 2px 2px 0 #8a6a3a;}
+  .bk-cost{font:10px monospace;color:#5a3a1a;margin-bottom:6px;letter-spacing:1px;}
+  .bk-desc{font:12px monospace;line-height:1.5;margin-bottom:12px;color:#2a1a10;}
+  .bk-att{font:bold 12px monospace;color:#3a2010;margin-bottom:8px;}
+  .bk-attr{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:2px solid #b08a4a;font:12px monospace;color:#2a1a10;}
+  .bk-note{margin-top:10px;font:10px monospace;color:#5a3a1a;line-height:1.4;}
 `;
 document.head.appendChild(bkStyle);
 const ampMul = () => (PL.amp > 0 ? 1.33 : 1);
@@ -4278,8 +4322,8 @@ document.getElementById('bStart').parentNode.insertBefore(FOODBTN, document.getE
 function updateFood(dt){
   if (!started){ PL.food = 100; PL.thirst = 100; cv.style.transform = ''; }
   else if (FOOD_ON && !PL.dead){
-    PL.food = Math.max(0, PL.food - dt / 2.5);
-    PL.thirst = Math.max(0, PL.thirst - dt / 2);
+    PL.food = Math.max(0, PL.food - dt / 5);
+    PL.thirst = Math.max(0, PL.thirst - dt / 4);
     if (PL.food <= 0 || PL.thirst <= 0){                             // reach 0 and it's fatal
       PL.dead = true; PL.deathT = 0; PL.healT = 0; PL.hp = 0; renderHP();
       msg(PL.food <= 0 ? 'STARVED' : 'DEHYDRATED');
@@ -4375,6 +4419,7 @@ buildTrans();
   updateFlood = pausable(updateFlood); updateGadgets = pausable(updateGadgets); updateKatana = pausable(updateKatana);
   updateVisuals = pausable(updateVisuals); updateBow = pausable(updateBow); updateHelis = pausable(updateHelis);
   updateMagic = pausable(updateMagic); updateSpells = pausable(updateSpells); updateGuns = pausable(updateGuns);
+  updateBuild = pausable(updateBuild);
   smoke = pausable(smoke);
   let PAUSE_WAS = false, PAUSE_START = 0;
   const pauseWatch = () => {                              // remember when the pause started, so cooldowns can hold
@@ -4398,10 +4443,15 @@ const RECIPES = {
   baked_potato:   { name: 'Baked Potato', time: 10, portions: 1, food: 24, thirst: 0, out: 'baked_potato', need: { potato: 1, seasoning: 1 } },
   soup:           { name: 'Soup', time: 22, portions: 3, food: 35, thirst: 0, out: 'soup', need: { seasoning: 3, ct: 1, cm: 1, potato: 1 } },
   mashed_potato:  { name: 'Mashed Potato', time: 12, portions: 2, food: 20, thirst: 0, out: 'mashed_potato', need: { potato: 1 } },
-  meats_potatoes: { name: 'Meats and Potatoes', time: 20, portions: 2, food: 38, thirst: 0, out: 'meats_potatoes', need: { cm: 1, seasoning: 2, potato: 1 } }
+  meats_potatoes: { name: 'Meats and Potatoes', time: 20, portions: 2, food: 38, thirst: 0, out: 'meats_potatoes', need: { cm: 1, seasoning: 2, potato: 1 } },
+  fried_eggs: { name: 'Fried Eggs', time: 8, portions: 2, food: 16, thirst: 0, out: 'fried_eggs', need: { egg: 2 } },
+  toast: { name: 'Toast', time: 6, portions: 2, food: 12, thirst: 0, out: 'toast', need: { bread: 1 } },
+  veg_stew: { name: 'Veg Stew', time: 20, portions: 3, food: 32, thirst: 8, out: 'veg_stew', need: { carrot: 1, onion: 1, potato: 1, ct: 1 } },
+  pancakes: { name: 'Pancakes', time: 14, portions: 3, food: 22, thirst: 0, out: 'pancakes', need: { flour: 1, egg: 1, sugar: 1 } },
+  roast_veg: { name: 'Roast Veg', time: 15, portions: 2, food: 18, thirst: 0, out: 'roast_veg', need: { carrot: 2, onion: 1 } }
 };
 const COOK_EL = document.createElement('div');
-COOK_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:520px;max-height:420px;overflow:auto;background:#2a1a0c;border:3px solid #6a4a20;border-radius:8px;padding:14px;font:12px Georgia,serif;color:#f4e6c8;display:none;z-index:69;box-shadow:0 8px 24px rgba(0,0,0,.7);';
+COOK_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:520px;max-height:420px;overflow:auto;background:#3a2410;border:4px solid #120a0a;box-shadow:0 0 0 2px #6a4a20,10px 10px 0 4px #000;padding:14px;font:12px monospace;color:#f4e6c8;display:none;z-index:69;image-rendering:pixelated;';
 document.body.appendChild(COOK_EL);
 const countIng = id => { let n = 0; const seen = new Set(); for (const row of INV.g) for (const i of row) if (i && !seen.has(i)){ seen.add(i); if (i.def.id === id) n += i.qty || 1; } return n; };
 function takeIng(id, n){
@@ -4529,20 +4579,36 @@ function drawCook(cx, cy){
 }
 const CK_CSS = document.createElement('style');
 CK_CSS.textContent = `
-  .ck-hd{font:bold 14px Georgia,serif;letter-spacing:3px;color:#e8c880;border-bottom:1px solid #6a4a20;padding-bottom:6px;margin-bottom:8px;}
-  .ck-row{padding:6px 8px;margin:4px 0;border:1px solid #6a4a20;background:rgba(0,0,0,.2);cursor:pointer;border-radius:4px;}
-  .ck-sel{background:rgba(224,160,64,.25);border-color:#e0a040;}
-  .ck-miss{color:#ff8a6a;font-size:11px;margin-top:2px;}
-  .ck-ok{color:#9ad08a;font-size:11px;margin-top:2px;}
-  .ck-opt{margin:8px 0;}
-  .ck-btn{cursor:pointer;background:#e8d4a0;border:1px solid #6a4a20;color:#2a1a0c;font:12px Georgia,serif;padding:4px 10px;margin:2px;border-radius:3px;}
-  .ck-job{margin-top:8px;color:#ffd080;}
-  .ck-note{margin-top:8px;font-size:11px;opacity:.7;}
+  .ck-hd{font:bold 13px monospace;letter-spacing:3px;color:#f4d890;background:#6a4a20;padding:5px 6px;margin-bottom:8px;box-shadow:inset -2px -2px 0 #3a2410,inset 2px 2px 0 #9a7a40;}
+  .ck-row{padding:6px 8px;margin:4px 0;background:#4a3018;box-shadow:inset -2px -2px 0 #2a1a0c,inset 2px 2px 0 #6a4a28;cursor:pointer;font:11px monospace;}
+  .ck-sel{background:#8a5a20;box-shadow:inset -2px -2px 0 #3a2410,inset 2px 2px 0 #e0a040;}
+  .ck-miss{color:#ff8a6a;font:10px monospace;margin-top:3px;}
+  .ck-ok{color:#9ad08a;font:10px monospace;margin-top:3px;}
+  .ck-opt{margin:8px 0;font:11px monospace;}
+  .ck-btn{cursor:pointer;background:#e8d4a0;border:0;color:#2a1a0c;font:11px monospace;padding:5px 9px;margin:2px;box-shadow:inset -2px -2px 0 #8a6a3a,inset 2px 2px 0 #fff4d2;}
+  .ck-btn:hover{background:#fff4d2;}
+  .ck-job{margin-top:8px;color:#ffd080;font:11px monospace;}
+  .ck-note{margin-top:8px;font:10px monospace;opacity:.7;}
 `;
 document.head.appendChild(CK_CSS);
 
 /* ---------- food and cooking sprites: each one is its own drawing ---------- */
 Object.assign(LOOT_SPR, {
+  bp_wood: [[-4,-4,8,8,'#e8e0c0'],[-3,-2,6,1,'#8a5a2a'],[-3,0,6,1,'#8a5a2a'],[-3,2,4,1,'#8a5a2a']],
+  bp_steel: [[-4,-4,8,8,'#e8e0c0'],[-3,-2,6,1,'#5a6a7a'],[-3,0,6,1,'#5a6a7a'],[-3,2,4,1,'#5a6a7a']],
+  bp_barbed: [[-4,-4,8,8,'#e8e0c0'],[-3,-2,6,1,'#c83a3a'],[-3,0,6,1,'#c83a3a'],[-3,2,4,1,'#c83a3a']],
+  bp_sentry: [[-4,-4,8,8,'#e8e0c0'],[-3,-2,6,1,'#3a8a3a'],[-3,0,6,1,'#3a8a3a'],[-3,2,4,1,'#3a8a3a']],
+  egg: [[-3,-3,6,7,'#f4f0e0'],[-2,-4,4,1,'#f4f0e0'],[-2,-2,1,1,'#ffffff']],
+  bread: [[-4,-2,8,5,'#c8904a'],[-3,-3,6,1,'#e0a860'],[-3,0,6,1,'#8a5a2a']],
+  onion: [[-3,-2,6,6,'#b080c0'],[-2,-3,4,1,'#d0a0d8'],[-1,-4,2,1,'#6a8a3a']],
+  carrot: [[-2,-4,4,2,'#3a8a3a'],[-2,-2,4,2,'#e07a2a'],[-1,0,2,3,'#e07a2a'],[0,3,1,1,'#c85a1a']],
+  flour: [[-4,-4,8,9,'#f0ece0'],[-4,-4,8,2,'#8a7a5a'],[-2,0,4,2,'#d8d0c0']],
+  sugar: [[-4,-4,8,9,'#f8f8ff'],[-4,-4,8,2,'#4a8ad8'],[-2,0,4,2,'#e0e0f0']],
+  fried_eggs: [[-5,1,10,1,'#c8c8d0'],[-4,-2,8,4,'#ffffff'],[-2,-3,4,1,'#ffffff'],[-1,-1,2,2,'#f0c020']],
+  toast: [[-4,-3,8,6,'#e0b060'],[-3,-4,6,1,'#c88a30'],[-3,-2,6,4,'#f4d890']],
+  veg_stew: [[-5,0,10,3,'#8a5a2a'],[-4,-1,8,2,'#e07a2a'],[-3,-2,2,1,'#3a8a3a'],[1,-2,2,1,'#f0a040'],[-1,-3,2,1,'#3a8a3a']],
+  pancakes: [[-4,-2,8,2,'#d8a860'],[-4,0,8,2,'#c89050'],[-3,-4,6,2,'#e0b070']],
+  roast_veg: [[-5,1,10,1,'#c8c8d0'],[-4,-2,3,3,'#e07a2a'],[-1,-3,3,3,'#e07a2a'],[2,-1,3,3,'#e07a2a'],[-1,1,2,1,'#3a8a3a']],
   apple: [[-3,-2,6,6,'#c83a3a'],[-2,-3,4,1,'#c83a3a'],[-2,-2,1,1,'#ffb0b0'],[0,-4,1,2,'#5a3a1a'],[1,-5,3,2,'#4a8a3a']],
   water: [[-1,-5,2,2,'#2a4a6a'],[-2,-3,4,1,'#2a4a6a'],[-3,-2,6,7,'#5aa8ff'],[-2,0,4,3,'#9ad0ff'],[-1,-4,2,1,'#e8e8f0']],
   milk: [[-3,-4,6,9,'#f4f4f8'],[-3,-5,6,1,'#dcdce6'],[-3,-2,6,3,'#3a6ad8'],[-1,1,2,2,'#5a8ad8']],
@@ -4567,6 +4633,272 @@ Object.assign(LOOT_SPR, {
   salt: [[-2,-4,4,9,'#f8f8ff'],[-2,-5,4,1,'#8a8a90'],[-1,-6,2,2,'#c8c8d0']]
 });
 
+/* ---------- loot that matches the food setting ---------- */
+const FOOD_IDS = new Set(['apple', 'water', 'milk', 'cola', 'crackers', 'chips', 'banana', 'cookies', 'chocolate', 'ct', 'cm', 'pasta', 'potato', 'seasoning', 'rice', 'salt', 'egg', 'bread', 'onion', 'carrot', 'flour', 'sugar']);
+const DRINK_IDS = new Set(['water', 'milk', 'cola']);
+let FOOD_MULT = 1;                                          // food weight: one per player in the room, set when the run starts
+function lootPool(){                                       // food and ingredients only with food on; drinks come up three times as often
+  const out = [];
+  for (const k of LOOT_KINDS){
+    if (!FOOD_ON && FOOD_IDS.has(k)) continue;
+    const w = (DRINK_IDS.has(k) ? 3 : 1) * (FOOD_IDS.has(k) ? FOOD_MULT : 1);
+    for (let i = 0; i < w; i++) out.push(k);
+  }
+  return out;
+}
+
+/* ---------- blueprints: walls, barbed wire, sentries ---------- */
+const BP_IDS = ['bp_wood', 'bp_steel', 'bp_barbed', 'bp_sentry'];
+const BP_TYPE = { bp_wood: 'wood', bp_steel: 'steel', bp_barbed: 'barbed', bp_sentry: 'sentry' };
+const BUILD_SIZE = { wood: [36, 8, 1000], steel: [36, 4, 2000], barbed: [40, 3, 0], sentry: [12, 12, 0] };
+const SENTRY_RANGE = 260;
+let BUILD_ROT = 0, BUILD_SEQ = 0, BUILD_WAVE = -1, SENTRY_SEL = null, SENTRY_AREA_MODE = false;
+const snapG = v => Math.round(v / 4) * 4;
+const worldCursor = () => ({ x: Math.round(Math.round(cam.x) + ATK.mx), y: Math.round(Math.round(cam.y) + ATK.my) });
+function distToBox(b, x, y){
+  const a = (b.rot || 0) * Math.PI / 180, dx = x - b.x, dy = y - b.y;
+  const lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+  const ox = Math.max(Math.abs(lx) - b.w / 2, 0), oy = Math.max(Math.abs(ly) - b.h / 2, 0);
+  return Math.hypot(ox, oy);
+}
+function buildValid(kind, x, y, rot){
+  const [w, h] = BUILD_SIZE[kind], a = rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  if (kind !== 'barbed') for (let u = -w / 2; u <= w / 2; u += 3) for (let v = -h / 2; v <= h / 2; v += 2){
+    if (mvAt(x + u * c - v * sn, y + u * sn + v * c)) return false;
+  }
+  for (const b of BUILDS) if (kind !== 'barbed' && b.kind !== 'barbed' && Math.abs(b.x - x) < (b.w + w) / 2 && Math.abs(b.y - y) < (b.h + h) / 2 + 2) return false;
+  for (const p of targetList()) if (Math.hypot(p.x - x, p.y - y) < 18) return false;
+  return true;
+}
+function addBuild(b){
+  if (BUILDS.some(q => q.id === b.id)) return;
+  b.t0 = performance.now(); b.reload = b.reload || 0; b.cd = b.cd || 0; b.flash = b.flash || 0; b.t = b.t || 0;
+  BUILDS.push(b);
+}
+function removeBuild(b, send = true){
+  const i = BUILDS.indexOf(b); if (i >= 0) BUILDS.splice(i, 1);
+  if (b.dead) return;
+  b.dead = true;
+  if (send) sendFx({ kind: 'wallhp', id: b.id, hp: 0 });
+  for (let k = 0; k < 16; k++) PARTS.push({ x: b.x, y: b.y, vx: (Math.random() - .5) * 120, vy: -40 - Math.random() * 80, g: 220, t: 0, life: .6, c: b.kind === 'steel' ? '#8a96a4' : '#6a4a2a', s: 2 });
+  if (SENTRY_SEL === b) closeSentry();
+}
+function placeBuild(kind, x, y, rot){
+  const [w, h, hp] = BUILD_SIZE[kind];
+  const b = { id: 'b' + (++BUILD_SEQ) + Math.random().toString(36).slice(2, 6), kind, x, y, rot, w, h, hp, maxhp: hp, t: 0, cd: 0, reload: 0, flash: 0, ammo: 0, area: null, aim: 0, wavesLeft: 35 };
+  addBuild(b);
+  sendFx({ kind: 'build', b: snapOf(b) });
+  return b;
+}
+function damageBuild(b, dmg){
+  if (b.dead) return;
+  b.hp -= dmg;
+  sendFx({ kind: 'wallhp', id: b.id, hp: Math.max(0, b.hp) });
+  if (b.hp <= 0) removeBuild(b);
+}
+function buildClick(){
+  if (!started || PL.dead) return false;
+  const cur = worldCursor();
+  if (SENTRY_AREA_MODE && SENTRY_SEL){
+    if (Math.hypot(cur.x - SENTRY_SEL.x, cur.y - SENTRY_SEL.y) <= SENTRY_RANGE) SENTRY_SEL.areaPend = { x: cur.x, y: cur.y };
+    else msg('OUT OF RANGE');
+    return true;
+  }
+  const it = activeItem();
+  if (it && BP_TYPE[it.def.id]){
+    const kind = BP_TYPE[it.def.id], x = snapG(cur.x), y = snapG(cur.y);
+    if (!buildValid(kind, x, y, BUILD_ROT)){ msg('NO ROOM HERE'); return true; }
+    placeBuild(kind, x, y, BUILD_ROT);
+    consumeOne(it);
+    msg('BUILT ' + it.def.name.replace('Blueprint: ', '').toUpperCase());
+    return true;
+  }
+  const sn = BUILDS.find(b => b.kind === 'sentry' && Math.hypot(b.x - cur.x, b.y - cur.y) < 14);
+  if (sn){ openSentry(sn); return true; }
+  return false;
+}
+function drawRot(kind, x, y, rot, color){
+  const [w, h] = BUILD_SIZE[kind];
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot * Math.PI / 180);
+  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+function drawBuild(cx, cy){
+  for (const b of BUILDS){
+    const x = b.x - cx, y = b.y - cy;
+    ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(b.rot * Math.PI / 180);
+    if (b.kind === 'wood'){                             // four planks with seams, grain and nails
+      for (let i = 0; i < 4; i++){
+        ctx.fillStyle = i % 2 ? '#8a6a3a' : '#7a5a30'; ctx.fillRect(-18 + i * 9, -4, 9, 8);
+        ctx.fillStyle = '#3a2010'; ctx.fillRect(-18 + i * 9, -4, 1, 8);
+        ctx.fillStyle = '#5a3a1a'; ctx.fillRect(-16 + i * 9, -2 + (i % 2), 5, 1);
+        ctx.fillStyle = '#c8c8c8'; ctx.fillRect(-16 + i * 9, -3, 1, 1); ctx.fillRect(-16 + i * 9, 2, 1, 1);
+      }
+    } else if (b.kind === 'steel'){                     // a thin grey sheet with rivets and a highlight
+      ctx.fillStyle = '#4a525e'; ctx.fillRect(-18, -2, 36, 4);
+      ctx.fillStyle = '#9aa6b4'; ctx.fillRect(-18, -2, 36, 1);
+      ctx.fillStyle = '#2a3038'; ctx.fillRect(-18, 1, 36, 1);
+      ctx.fillStyle = '#c8d0dc'; for (let i = -16; i <= 16; i += 8) ctx.fillRect(i, -1, 1, 1);
+    } else if (b.kind === 'barbed'){                    // two posts and a zigzag of wire with barbs
+      ctx.fillStyle = '#5a4a3a'; ctx.fillRect(-21, -5, 2, 10); ctx.fillRect(19, -5, 2, 10);
+      ctx.strokeStyle = '#9aa0a8'; ctx.lineWidth = 1; ctx.beginPath();
+      for (let u = -20; u <= 20; u += 3){ const yy = (Math.floor((u + 20) / 3) % 2) ? 1 : -1; u === -20 ? ctx.moveTo(u, yy) : ctx.lineTo(u, yy); }
+      ctx.stroke();
+      ctx.fillStyle = '#c8cdd4'; for (let u = -18; u <= 18; u += 6){ ctx.fillRect(u, -2, 1, 1); ctx.fillRect(u + 1, 2, 1, 1); }
+    } else if (b.kind === 'sentry'){                    // a base plate, a turret that turns toward its target, and ammo lights
+      ctx.fillStyle = '#2a3a2a'; ctx.fillRect(-6, -6, 12, 12);
+      ctx.fillStyle = '#4a5a4a'; ctx.fillRect(-6, -6, 12, 1);
+      ctx.fillStyle = '#5a6a5a'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.rotate(b.aim || 0);
+      ctx.fillStyle = '#1a1a1a'; ctx.fillRect(2, -1, 9, 2);
+      if ((b.flash || 0) > 0){ ctx.fillStyle = '#ffd060'; ctx.fillRect(10, -2, 3, 4); }
+      ctx.rotate(-(b.aim || 0));
+      ctx.fillStyle = b.ammo > 0 ? '#60ff80' : '#ff6a4a'; ctx.fillRect(-5, 5, 2, 2);
+    }
+    ctx.restore();
+    if (b.hp != null && b.maxhp && b.hp < b.maxhp && b.kind !== 'barbed'){
+      ctx.fillStyle = '#2a0808'; ctx.fillRect(Math.round(x) - 10, Math.round(y) - 9, 20, 2);
+      ctx.fillStyle = '#7fe07a'; ctx.fillRect(Math.round(x) - 10, Math.round(y) - 9, Math.round(20 * Math.max(0, b.hp) / b.maxhp), 2);
+    }
+  }
+  const it = activeItem();
+  if (it && BP_TYPE[it.def.id]){                       // the ghost: green where it fits, red where it doesn't
+    const kind = BP_TYPE[it.def.id], cur = worldCursor(), gx = snapG(cur.x), gy = snapG(cur.y);
+    const ok = buildValid(kind, gx, gy, BUILD_ROT);
+    drawRot(kind, gx - cx, gy - cy, BUILD_ROT, ok ? 'rgba(120,255,140,.9)' : 'rgba(255,90,90,.9)');
+    if (kind === 'sentry'){ ctx.strokeStyle = 'rgba(120,255,140,.35)'; ctx.beginPath(); ctx.arc(gx - cx, gy - cy, SENTRY_RANGE, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  if (SENTRY_AREA_MODE && SENTRY_SEL){
+    ctx.strokeStyle = 'rgba(120,255,140,.35)'; ctx.beginPath(); ctx.arc(SENTRY_SEL.x - cx, SENTRY_SEL.y - cy, SENTRY_RANGE, 0, Math.PI * 2); ctx.stroke();
+    const cur = worldCursor(), ax = SENTRY_SEL.areaPend ? SENTRY_SEL.areaPend.x : cur.x, ay = SENTRY_SEL.areaPend ? SENTRY_SEL.areaPend.y : cur.y;
+    ctx.strokeStyle = 'rgba(255,220,120,.9)'; ctx.beginPath(); ctx.arc(ax - cx, ay - cy, 100, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.lineWidth = 1;
+}
+function tryFireSentry(s){
+  if (s.ammo <= 0 || s.reload > 0) return;
+  let best = null, bd = SENTRY_RANGE;
+  for (const e of FOES){
+    if (e.dead || e.gone || e.hidden) continue;
+    if (s.area && Math.hypot(e.x - s.area.x, e.y - 5 - s.area.y) > s.area.r) continue;
+    const d = Math.hypot(e.x - s.x, e.y - 5 - s.y);
+    if (d < bd && fireLineClear(s, e)){ bd = d; best = e; }
+  }
+  if (!best) return;
+  const a = Math.atan2(best.y - 5 - s.y, best.x - s.x);
+  s.aim = a; s.reload = .25; s.flash = .06; s.ammo--;
+  BUL.push({ x: s.x + Math.cos(a) * 8, y: s.y + Math.sin(a) * 8, vx: Math.cos(a) * 620, vy: Math.sin(a) * 620, t: 0, dead: false, dmg: 80, hsDmg: z => 100 + .5 * z.def.hp, life: .6 });
+  noise(s.x, s.y, 240); sfx('shot', .5);
+}
+function segDist(px, py, ax, ay, bx, by){
+  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+function fireLineClear(s, e){                             // no wall in the way, and no player on the line of fire
+  const sx = s.x, sy = s.y - 4, tx = e.x, ty = e.y - 5, dT = Math.hypot(tx - sx, ty - sy);
+  if (!losClear(sx, sy, tx, ty, occ)) return false;
+  for (const p of targetList()){
+    if (Math.hypot(p.x - sx, p.y - sy) < dT && segDist(p.x, p.y, sx, sy, tx, ty) < 14) return false;
+  }
+  return true;
+}
+function snapOf(b){ return { id: b.id, kind: b.kind, x: b.x, y: b.y, rot: b.rot, w: b.w, h: b.h, hp: b.hp, maxhp: b.maxhp, ammo: b.ammo || 0, area: b.area || null, wavesLeft: b.wavesLeft }; }
+function applySentryCmd(a){
+  const b = BUILDS.find(q => q.id === a.id && q.kind === 'sentry'); if (!b) return;
+  if (a.cmd === 'load'){ if (b.ammo < 30) b.ammo = 30; }
+  else if (a.cmd === 'area') b.area = a.area;
+  else if (a.cmd === 'clear') b.area = null;
+}
+function sentryCmd(cmd, id, extra){                        // the host runs the sentries, so it applies every change
+  const o = Object.assign({ cmd, id }, extra || {});
+  if (authority()) applySentryCmd(o); else sendFx(Object.assign({ kind: 'scmd' }, o));
+}
+function reconcileBuilds(list){                            // clients follow the host's list of walls and sentries
+  const now = performance.now(), ids = new Set(list.map(x => x.id));
+  for (const it of list){
+    const b = BUILDS.find(q => q.id === it.id);
+    if (!b){ addBuild(Object.assign({}, it)); continue; }
+    b.hp = it.hp; b.ammo = it.ammo; b.area = it.area; b.wavesLeft = it.wavesLeft;
+  }
+  for (const b of [...BUILDS]) if (!ids.has(b.id) && now - (b.t0 || 0) > 3000) removeBuild(b, false);
+}
+let BUILD_SNAP_T = 0;
+function updateBuild(dt){
+  for (const b of BUILDS){ b.flash = Math.max(0, (b.flash || 0) - dt); b.reload = Math.max(0, (b.reload || 0) - dt); }
+  if (!authority()) return;
+  if (WAVE.n !== BUILD_WAVE){                              // barbed wire lasts 35 waves
+    BUILD_WAVE = WAVE.n;
+    for (const b of [...BUILDS]) if (b.kind === 'barbed' && WAVE.n > 0){ b.wavesLeft--; if (b.wavesLeft <= 0) removeBuild(b); }
+  }
+  for (const b of [...BUILDS]) if (b.kind === 'sentry') tryFireSentry(b);
+  for (const b of [...BUILDS]){                            // barbed wire hurts zombies standing on it
+    if (b.kind !== 'barbed') continue;
+    b.t = (b.t || 0) + dt;
+    if (b.t < .5) continue;
+    b.t -= .5;
+    for (const e of FOES) if (!e.dead && !e.gone && !e.hidden && pointInBox(b, e.x, e.y - 5)) damageFoe(e, 25, 0, 0, 0);
+  }
+  for (const e of FOES){                                   // zombies beat on the wall in front of them, or on one they touch
+    if (e.dead || e.gone || e.hidden) continue;
+    e.wallT = Math.max(0, (e.wallT || 0) - dt);
+    if (e.wallT > 0) continue;
+    let best = null, bd = 30;
+    for (const b of BUILDS){
+      if (b.kind !== 'wood' && b.kind !== 'steel') continue;
+      const d = distToBox(b, e.x, e.y - 5);
+      if (d < bd){ bd = d; best = b; }
+    }
+    if (!best || (bd > 8 && !(e.stuckT > .2))) continue;
+    damageBuild(best, best.kind === 'wood' ? 50 : 25);
+    e.wallT = .75; e.lungeT = Math.max(e.lungeT || 0, .15);
+  }
+  BUILD_SNAP_T += dt;
+  if (BUILD_SNAP_T >= 2){ BUILD_SNAP_T = 0; if (onlineNow()) sendFx({ kind: 'bsnap', list: BUILDS.map(snapOf) }); }
+}
+const SENTRY_EL = document.createElement('div');
+SENTRY_EL.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:330px;background:#14201a;border:4px solid #2a4a2a;box-shadow:0 0 0 2px #0a100c,8px 8px 0 4px #000;padding:12px;font:12px monospace;color:#d8f0d8;display:none;z-index:71;image-rendering:pixelated;';
+document.body.appendChild(SENTRY_EL);
+function openSentry(s){ SENTRY_SEL = s; SENTRY_EL.style.display = 'block'; renderSentry(); }
+function closeSentry(){ SENTRY_SEL = null; SENTRY_AREA_MODE = false; SENTRY_EL.style.display = 'none'; }
+function renderSentry(){
+  const s = SENTRY_SEL; if (!s) return;
+  const btn = 'cursor:pointer;background:#2a4a2a;border:0;color:#d8f0d8;font:12px monospace;padding:5px 9px;margin:4px 4px 4px 0;box-shadow:inset -2px -2px 0 #0a100c,inset 2px 2px 0 #4a7a4a;';
+  SENTRY_EL.innerHTML = `<div style="font-weight:bold;letter-spacing:2px;margin-bottom:8px;color:#9ad08a">SENTRY</div>`
+    + `<div>AMMO: ${s.ammo} / 30 ROUNDS</div><div>RIFLE CARTRIDGES: ${AMMO.rifle}</div>`
+    + `<div>AREA: ${s.area ? 'SET' : 'ANYWHERE IN RANGE'}</div>`
+    + `<div style="margin-top:8px"><button data-sn="load" style="${btn}">LOAD (1 CARTRIDGE)</button><button data-sn="area" style="${btn}">SELECT AREA</button>`
+    + `<button data-sn="clear" style="${btn}">CLEAR AREA</button><button data-sn="close" style="${btn}">CLOSE</button></div>`
+    + `<div style="margin-top:8px;opacity:.7">Click a spot in range, then press Enter to lock the area.</div>`;
+  SENTRY_EL.querySelectorAll('[data-sn]').forEach(el => el.onclick = () => {
+    const a = el.dataset.sn;
+    if (a === 'load'){
+      if (s.ammo >= 30) msg('ALREADY FULL');
+      else if (AMMO.rifle <= 0) msg('NO RIFLE CARTRIDGES');
+      else { AMMO.rifle--; sentryCmd('load', s.id); s.ammo = 30; msg('SENTRY LOADED'); }
+    } else if (a === 'area'){ SENTRY_AREA_MODE = true; s.areaPend = null; msg('CLICK A SPOT IN RANGE, THEN PRESS ENTER'); }
+    else if (a === 'clear'){ sentryCmd('clear', s.id); s.area = null; msg('AREA CLEARED'); }
+    else if (a === 'close'){ closeSentry(); return; }
+    renderSentry();
+  });
+}
+addEventListener('keydown', e => {                       // R turns a blueprint (Shift+R by 15 degrees); Enter locks a sentry's area
+  const k = e.key.toLowerCase();
+  if (!started || CHAT_OPEN || INV.open) return;
+  if (k === 'r'){
+    const it = activeItem();
+    if (it && BP_TYPE[it.def.id]){ e.preventDefault(); e.stopImmediatePropagation(); BUILD_ROT = (BUILD_ROT + (e.shiftKey ? 15 : 90)) % 360; msg('ROTATION ' + BUILD_ROT + '°'); }
+    return;
+  }
+  if (k === 'enter' && SENTRY_AREA_MODE && SENTRY_SEL){
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (SENTRY_SEL.areaPend){
+      SENTRY_SEL.area = { x: SENTRY_SEL.areaPend.x, y: SENTRY_SEL.areaPend.y, r: 100 }; sentryCmd('area', SENTRY_SEL.id, { area: SENTRY_SEL.area });
+      SENTRY_SEL.areaPend = null; SENTRY_AREA_MODE = false; msg('AREA LOCKED'); renderSentry();
+    } else msg('CLICK A SPOT FIRST');
+  }
+}, true);
+
 /* ---------- main loop ---------- */
 const tEl = document.getElementById('timer'), zEl = document.getElementById('zone');
 const cam = { x: 0, y: 0 }, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -4585,7 +4917,7 @@ function frameBody(now){
   P.noiseMul = crouch ? .25 : walkSlow ? .5 : 1;                   // crouch: 75% less noise, walk: 50% less
   const sp = (SPD + (P.sprinting ? SPRINT : 0)) * moveMul() * (crouch ? .5 : walkSlow ? .67 : 1) * (agiOn() ? 1.175 : 1) * (PL.frenzy > 0 ? 1.25 : 1);   // crouch: 50% slower, walk: 33% slower
   move(ix * sp * dt, iy * sp * dt);
-  updateAttack(dt); updateDummy(dt); updateGun(dt); updateFoes(dt); netTick(dt); audioTick(dt); updateProj(dt); updateSpears(dt); updateFlood(dt); updateGadgets(dt); updateKatana(dt); updateVisuals(dt); updateBow(dt); updateVotes(dt); updateHelis(dt); updateMagic(dt); updateSpells(dt); updateGuns(dt);
+  updateAttack(dt); updateDummy(dt); updateGun(dt); updateFoes(dt); netTick(dt); audioTick(dt); updateProj(dt); updateSpears(dt); updateFlood(dt); updateGadgets(dt); updateKatana(dt); updateVisuals(dt); updateBow(dt); updateVotes(dt); updateHelis(dt); updateMagic(dt); updateSpells(dt); updateGuns(dt); updateBuild(dt);
 
   const F = focusPoint();
   cam.x += (F.x - VW / 2 - cam.x) * Math.min(1, dt * 8);
@@ -4636,6 +4968,7 @@ function frameBody(now){
   drawSpellFx(cx, cy);
   drawMeteors(cx, cy);
   drawCook(cx, cy);
+  drawBuild(cx, cy);
   drawBowProj(cx, cy);
   drawParts(cx, cy);
   drawMotes();
